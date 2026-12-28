@@ -1,0 +1,81 @@
+name: One stage of the build
+on:
+  workflow_call:
+    inputs:
+      number: { type: number, required: true }
+      minutes: { type: string, required: true }
+      source_run: { type: string, required: true }
+      checkpoint_run: { type: string, required: true }
+      checkpoint: { type: string, required: true }
+    outputs:
+      state:
+        value: ${{ jobs.stage.outputs.state }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  stage:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 360
+    outputs:
+      state: ${{ steps.build.outputs.state }}
+    steps:
+      - name: Note the start time
+        shell: pwsh
+        run: '"JOB_STARTED=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.12' }
+      - name: Set up the machine
+        shell: pwsh
+        run: ./scripts/setup.ps1
+      # The final link needs more memory than the 16 GB these machines have.
+      - uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc # v1.5
+        with:
+          minimum-size: 16GB
+          maximum-size: 56GB
+          disk-root: 'D:'
+      - name: Download the sources
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: D:/pack/source
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+      - name: Download the previous stage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.checkpoint }}
+          path: D:/pack/checkpoint
+          run-id: ${{ inputs.checkpoint_run }}
+          github-token: ${{ github.token }}
+      - name: Unpack
+        run: python scripts/ci.py restore
+      - name: Build
+        id: build
+        env:
+          MINUTES: ${{ inputs.minutes }}
+        run: python scripts/ci.py build --minutes $env:MINUTES --job-minutes 295
+      - name: Save the browser
+        if: steps.build.outputs.state == 'finished'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chromium-win-x64
+          path: D:/dist
+          retention-days: 30
+          if-no-files-found: error
+      - name: Save the progress
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checkpoint-${{ inputs.number }}
+          path: D:/pack/checkpoint/checkpoint.zip
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+      - name: Report a failed build
+        if: steps.build.outputs.state == 'failed'
+        run: throw 'The build failed. Its progress is saved, see README.md for how to continue.'

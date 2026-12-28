@@ -1,0 +1,263 @@
+# The chain of stages is repetitive because a workflow cannot loop over jobs that depend on each other.
+name: Chromium for Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [trial.json]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: chromium
+  cancel-in-progress: false
+
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    outputs:
+      chromium_version: ${{ steps.config.outputs.chromium_version }}
+      first_stage_minutes: ${{ steps.config.outputs.first_stage_minutes }}
+      stage_minutes: ${{ steps.config.outputs.stage_minutes }}
+      resume_run: ${{ steps.config.outputs.resume_run }}
+      resume_checkpoint: ${{ steps.config.outputs.resume_checkpoint }}
+      source_run: ${{ steps.config.outputs.source_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: config
+        run: python3 scripts/ci.py config
+
+  prepare:
+    needs: config
+    if: needs.config.outputs.resume_run == ''
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.12' }
+      - name: Set up the machine
+        shell: pwsh
+        run: ./scripts/setup.ps1
+      - name: Download and configure Chromium
+        env:
+          VERSION: ${{ needs.config.outputs.chromium_version }}
+        run: python scripts/ci.py prepare --version $env:VERSION
+      - name: Save the sources
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source
+          path: D:/pack/source/source.zip
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - name: Save the build folder
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checkpoint-0
+          path: D:/pack/checkpoint/checkpoint.zip
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  stage-1:
+    needs: [config, prepare]
+    if: ${{ !cancelled() && needs.config.result == 'success' && (needs.prepare.result == 'success' || needs.config.outputs.resume_run != '') }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 1
+      minutes: ${{ needs.config.outputs.first_stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ needs.config.outputs.resume_run || github.run_id }}
+      checkpoint: ${{ needs.config.outputs.resume_checkpoint || 'checkpoint-0' }}
+
+  stage-2:
+    needs: [config, stage-1]
+    if: ${{ !cancelled() && needs.stage-1.result == 'success' && needs.stage-1.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 2
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-1
+
+  stage-3:
+    needs: [config, stage-2]
+    if: ${{ !cancelled() && needs.stage-2.result == 'success' && needs.stage-2.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 3
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-2
+
+  stage-4:
+    needs: [config, stage-3]
+    if: ${{ !cancelled() && needs.stage-3.result == 'success' && needs.stage-3.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 4
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-3
+
+  stage-5:
+    needs: [config, stage-4]
+    if: ${{ !cancelled() && needs.stage-4.result == 'success' && needs.stage-4.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 5
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-4
+
+  stage-6:
+    needs: [config, stage-5]
+    if: ${{ !cancelled() && needs.stage-5.result == 'success' && needs.stage-5.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 6
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-5
+
+  stage-7:
+    needs: [config, stage-6]
+    if: ${{ !cancelled() && needs.stage-6.result == 'success' && needs.stage-6.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 7
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-6
+
+  stage-8:
+    needs: [config, stage-7]
+    if: ${{ !cancelled() && needs.stage-7.result == 'success' && needs.stage-7.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 8
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-7
+
+  stage-9:
+    needs: [config, stage-8]
+    if: ${{ !cancelled() && needs.stage-8.result == 'success' && needs.stage-8.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 9
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-8
+
+  stage-10:
+    needs: [config, stage-9]
+    if: ${{ !cancelled() && needs.stage-9.result == 'success' && needs.stage-9.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 10
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-9
+
+  stage-11:
+    needs: [config, stage-10]
+    if: ${{ !cancelled() && needs.stage-10.result == 'success' && needs.stage-10.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 11
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-10
+
+  stage-12:
+    needs: [config, stage-11]
+    if: ${{ !cancelled() && needs.stage-11.result == 'success' && needs.stage-11.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 12
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-11
+
+  stage-13:
+    needs: [config, stage-12]
+    if: ${{ !cancelled() && needs.stage-12.result == 'success' && needs.stage-12.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 13
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-12
+
+  stage-14:
+    needs: [config, stage-13]
+    if: ${{ !cancelled() && needs.stage-13.result == 'success' && needs.stage-13.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 14
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-13
+
+  stage-15:
+    needs: [config, stage-14]
+    if: ${{ !cancelled() && needs.stage-14.result == 'success' && needs.stage-14.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 15
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-14
+
+  stage-16:
+    needs: [config, stage-15]
+    if: ${{ !cancelled() && needs.stage-15.result == 'success' && needs.stage-15.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 16
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-15
+
+  stage-17:
+    needs: [config, stage-16]
+    if: ${{ !cancelled() && needs.stage-16.result == 'success' && needs.stage-16.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 17
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-16
+
+  stage-18:
+    needs: [config, stage-17]
+    if: ${{ !cancelled() && needs.stage-17.result == 'success' && needs.stage-17.outputs.state == 'continue' }}
+    uses: ./.github/workflows/stage.yml
+    with:
+      number: 18
+      minutes: ${{ needs.config.outputs.stage_minutes }}
+      source_run: ${{ needs.config.outputs.source_run || github.run_id }}
+      checkpoint_run: ${{ github.run_id }}
+      checkpoint: checkpoint-17
