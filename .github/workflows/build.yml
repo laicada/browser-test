@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [trial.json]
+    paths: [trial.json, args.gn]
 
 permissions:
   contents: read

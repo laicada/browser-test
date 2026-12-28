@@ -11,4 +11,3 @@ v8_symbol_level = 0
 
 use_siso = true
 use_remoteexec = false
-concurrent_links = 1
