@@ -112,6 +112,10 @@ def main():
                           '--force-prefers-no-reduced-motion',
                           *sys.argv[3:], *options], stdout=log, stderr=log)
 
+    # Lets the page that puts tabs to sleep open.
+    profile = FOLDER.parent / 'look-profile'
+    profile.mkdir(parents=True, exist_ok=True)
+    (profile / 'Local State').write_text('{"internal_only_uis_enabled": true}')
     start('--window-position=0,0', '--window-size=1000,700', f'http://{site}/0')
     # The first page of a new profile may stay blank until it is reloaded.
     time.sleep(10)
