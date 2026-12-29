@@ -1,9 +1,9 @@
 # The chain of stages is repetitive because a workflow cannot loop over jobs that depend on each other.
-name: Chromium for Windows x64
+name: Zentrix for Windows x64
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: ['**']
     paths: [trial.json, args.gn]
 
 permissions:

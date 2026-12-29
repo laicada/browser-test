@@ -2,6 +2,7 @@
 
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -21,6 +22,9 @@ OUT = SRC / 'out' / 'Default'
 DEPOT_TOOLS = ROOT / 'depot_tools'
 PACK = Path('D:/pack')
 DIST = Path('D:/dist')
+PATCH = REPO / 'patches' / 'zentrix.patch'
+# Lives in the build folder, so it travels with the checkpoint.
+PATCH_TIMES = OUT / 'zentrix_times.json'
 
 GOOGLESOURCE = 'https://chromium.googlesource.com'
 TARGETS = ['chrome', 'mini_installer']
@@ -193,8 +197,37 @@ def restore(args):
         archive = PACK / name / f'{name}.zip'
         run(['7z', 'x', archive, f'-o{ROOT}', '-y', '-bso0', '-bsp0'])
         archive.unlink()
+    apply_patch()
     summary(f'Restored in {minutes(started)} min')
     disk_summary()
+
+
+def apply_patch():
+    """Applies our changes to the original sources that every stage starts from.
+
+    A file keeps its time for as long as its contents stay the same, so that later
+    stages and runs only build again what has really changed.
+    """
+    run(['git', 'apply', '--whitespace=nowarn', PATCH], cwd=SRC)
+    listing = run(['git', 'apply', '--numstat', '-z', PATCH], cwd=SRC,
+                  capture_output=True, text=True, encoding='utf-8').stdout
+    patched = {line.split('\t')[2] for line in listing.split('\0') if line}
+    old = json.loads(PATCH_TIMES.read_text(encoding='utf-8')) if PATCH_TIMES.exists() else {}
+    new = {}
+    now = int(time.time())
+    # Files that were patched before may be back to their original contents.
+    for name in sorted(patched | set(old)):
+        path = SRC / name
+        if not path.exists():
+            continue
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        known = old.get(name)
+        stamp = known['time'] if known and known['sha256'] == digest else now
+        os.utime(path, (stamp, stamp))
+        new[name] = {'sha256': digest, 'time': stamp}
+    PATCH_TIMES.write_text(json.dumps(new, indent=1), encoding='utf-8')
+    changed = sum(entry['time'] == now for entry in new.values())
+    summary(f'Patched {len(patched)} files, {changed} of them changed since the last stage')
 
 
 def disk_summary():
@@ -246,7 +279,8 @@ def compile_until(deadline, env):
     # Started without depot_tools' Python wrapper: Ctrl+Break would end the wrapper
     # at once and leave siso running unattended.
     command = [str(SRC / 'third_party/siso/cipd/siso.exe'), 'ninja', '--offline',
-               '-C', str(OUT), *TARGETS]
+               # Several errors at once save whole runs.
+               '-k', '20', '-C', str(OUT), *TARGETS]
     log('+ ' + ' '.join(command))
     process = subprocess.Popen(command, cwd=SRC, env=env, stdout=sys.stdout, stderr=sys.stderr,
                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
