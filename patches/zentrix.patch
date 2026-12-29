@@ -1,0 +1,2414 @@
+diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+index 8755288..4f1dffa 100644
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+@@ -160,33 +160,6 @@ export function getHtml(this: SettingsAppearancePageElement) {
+ </if>
+ 
+ 
+-    <div class="cr-row">
+-      <div class="flex cr-padded-text" aria-hidden="true">
+-        $i18n{tabStripPosition}
+-      </div>
+-      <settings-dropdown-menu id="tabStripPosition"
+-          label="$i18n{tabStripPosition}" pref-key="vertical_tabs.enabled"
+-          .menuOptions="${this.tabStripOptions_}" @settings-control-change="${
+-              this.onTabStripPositionSettingsControlChange_}">
+-      </settings-dropdown-menu>
+-    </div>
+-    <div class="list-frame indented-toggles"
+-        ?hidden="${!this.verticalTabsEnabledPref_?.value}">
+-      ${this.showVerticalTabsExpandOnHoverSetting_() ? html`
+-        <settings-toggle-button id="showVerticalTabsExpandOnHover"
+-            pref-key="vertical_tabs.expand_on_hover"
+-            label="$i18n{showVerticalTabsExpandOnHover}">
+-        </settings-toggle-button>
+-      ` : ''}
+-
+-      ${this.showEverythingMenuToggle_() ? html`
+-        <settings-toggle-button id="showEverythingMenuButton"
+-            pref-key="everything_menu.pinned_to_tabstrip"
+-            label="$i18n{showEverythingMenuButton}"
+-            @change="${this.onShowEverythingMenuButtonChange_}">
+-        </settings-toggle-button>
+-      ` : ''}
+-    </div>
+     ${this.tabStripUnificationEnabled_ ? html`
+       <div class="list-frame indented-toggles"
+           ?hidden="${!!this.verticalTabsEnabledPref_?.value}">
+diff --git a/chrome/browser/themes/theme_service.cc b/chrome/browser/themes/theme_service.cc
+index 02a4703..6faf70e 100644
+--- a/chrome/browser/themes/theme_service.cc
++++ b/chrome/browser/themes/theme_service.cc
+@@ -310,7 +310,7 @@ void ThemeService::RegisterProfilePrefs(
+   registry->RegisterIntegerPref(themes::kPolicyThemeColor, SK_ColorTRANSPARENT);
+   registry->RegisterIntegerPref(
+       prefs::kBrowserColorScheme,
+-      std::to_underlying(ThemeService::BrowserColorScheme::kSystem));
++      std::to_underlying(ThemeService::BrowserColorScheme::kDark));
+   registry->RegisterIntegerPref(prefs::kUserColor, SK_ColorTRANSPARENT);
+   registry->RegisterIntegerPref(
+       prefs::kBrowserColorVariant,
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index d9c2776..b59db73 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -721,12 +721,13 @@ void BrowserCommandController::InitCommandState() {
+   UpdateTabRestoreCommandState();
+   command_updater_->UpdateCommandEnabled(IDC_EXIT, true);
+   command_updater_->UpdateCommandEnabled(IDC_NAME_WINDOW, true);
+-  command_updater_->UpdateCommandEnabled(IDC_TOGGLE_VERTICAL_TABS, true);
+-  command_updater_->UpdateCommandEnabled(IDC_VERTICAL_TABS_SEND_FEEDBACK, true);
++  command_updater_->UpdateCommandEnabled(IDC_TOGGLE_VERTICAL_TABS, false);
++  command_updater_->UpdateCommandEnabled(IDC_VERTICAL_TABS_SEND_FEEDBACK,
++                                         false);
+   command_updater_->UpdateCommandEnabled(
+-      IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER, true);
++      IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER, false);
+   command_updater_->UpdateCommandEnabled(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE,
+-                                         true);
++                                         false);
+ #if BUILDFLAG(IS_CHROMEOS)
+   command_updater_->UpdateCommandEnabled(IDC_TOGGLE_MULTITASK_MENU, true);
+   command_updater_->UpdateCommandEnabled(IDC_MINIMIZE_WINDOW, true);
+diff --git a/chrome/browser/ui/color/BUILD.gn b/chrome/browser/ui/color/BUILD.gn
+index 9899d84..03eb1e7 100644
+--- a/chrome/browser/ui/color/BUILD.gn
++++ b/chrome/browser/ui/color/BUILD.gn
+@@ -21,6 +21,8 @@ source_set("mixers") {
+     "chrome_color_mixer.h",
+     "chrome_color_mixers.cc",
+     "chrome_color_mixers.h",
++    "zentrix_color_mixer.cc",
++    "zentrix_color_mixer.h",
+     "chrome_color_provider_utils.cc",
+     "chrome_color_provider_utils.h",
+     "material_chrome_color_mixer.cc",
+diff --git a/chrome/browser/ui/color/chrome_color_mixers.cc b/chrome/browser/ui/color/chrome_color_mixers.cc
+index 721cb58..1b2f78b 100644
+--- a/chrome/browser/ui/color/chrome_color_mixers.cc
++++ b/chrome/browser/ui/color/chrome_color_mixers.cc
+@@ -21,6 +21,7 @@
+ #include "chrome/browser/ui/color/omnibox_color_mixer.h"
+ #include "chrome/browser/ui/color/product_specifications_color_mixer.h"
+ #include "chrome/browser/ui/color/tab_strip_color_mixer.h"
++#include "chrome/browser/ui/color/zentrix_color_mixer.h"
+ #include "ui/color/color_provider_utils.h"
+ 
+ namespace {
+@@ -66,6 +67,9 @@ void AddChromeColorMixers(ui::ColorProvider* provider,
+   // Must be the last one in order to override other mixer colors.
+   AddNativeChromeColorMixer(provider, key);
+ 
++  // Colors of Zentrix itself; an installed theme still overrides them.
++  AddZentrixColorMixer(provider, key);
++
+   if (key.custom_theme) {
+     key.custom_theme->AddColorMixers(provider, key);
+   }
+diff --git a/chrome/browser/ui/color/zentrix_color_mixer.cc b/chrome/browser/ui/color/zentrix_color_mixer.cc
+new file mode 100644
+index 0000000..f4d4338
+--- /dev/null
++++ b/chrome/browser/ui/color/zentrix_color_mixer.cc
+@@ -0,0 +1,91 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/color/zentrix_color_mixer.h"
++
++#include <initializer_list>
++
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_mixer.h"
++#include "ui/color/color_provider.h"
++#include "ui/color/color_provider_key.h"
++#include "ui/color/color_recipe.h"
++
++void AddZentrixColorMixer(ui::ColorProvider* provider,
++                          const ui::ColorProviderKey& key) {
++  if (key.contrast_mode == ui::ColorProviderKey::ContrastMode::kHigh) {
++    return;
++  }
++  const bool dark = key.color_mode == ui::ColorProviderKey::ColorMode::kDark;
++  const SkColor background = dark ? SK_ColorBLACK : SK_ColorWHITE;
++  const SkColor ink = dark ? SK_ColorWHITE : SkColorSetRGB(0x14, 0x17, 0x1C);
++  const SkColor soft =
++      dark ? SkColorSetRGB(0xC9, 0xCF, 0xD7) : SkColorSetRGB(0x3F, 0x45, 0x4E);
++  const SkColor dim =
++      dark ? SkColorSetRGB(0x94, 0x9B, 0xA6) : SkColorSetRGB(0x62, 0x69, 0x73);
++  const SkColor fill =
++      dark ? SkColorSetRGB(0x1B, 0x1E, 0x22) : SkColorSetRGB(0xEC, 0xEF, 0xF3);
++
++  ui::ColorMixer& mixer = provider->AddMixer();
++  for (ui::ColorId id : std::initializer_list<ui::ColorId>{
++           ui::kColorFrameActive,
++           ui::kColorFrameInactive,
++           kColorToolbar,
++           kColorToolbarTopSeparatorFrameActive,
++           kColorToolbarTopSeparatorFrameInactive,
++           kColorToolbarContentAreaSeparator,
++           kColorTabBackgroundActiveFrameActive,
++           kColorTabBackgroundActiveFrameInactive,
++           kColorTabBackgroundInactiveFrameActive,
++           kColorTabBackgroundInactiveFrameInactive,
++           kColorTabBackgroundInactiveHoverFrameActive,
++           kColorTabBackgroundInactiveHoverFrameInactive,
++           kColorTabDividerFrameActive,
++           kColorTabDividerFrameInactive,
++           kColorTabStrokeFrameActive,
++           kColorTabStrokeFrameInactive,
++           kColorNewTabButtonCRBackgroundFrameActive,
++           kColorNewTabButtonCRBackgroundFrameInactive,
++           kColorCaptionButtonBackground,
++           kColorLocationBarBackground,
++           kColorLocationBarBackgroundHovered,
++           kColorOmniboxResultsBackground,
++           kColorBookmarkBarBackground,
++           kColorInfoBarBackground,
++           kColorInfoBarContentAreaSeparator}) {
++    mixer[id] = {background};
++  }
++  for (ui::ColorId id : std::initializer_list<ui::ColorId>{
++           kColorTabForegroundActiveFrameActive,
++           kColorTabForegroundActiveFrameInactive,
++           kColorToolbarButtonIconHovered,
++           kColorToolbarText,
++           kColorOmniboxText}) {
++    mixer[id] = {ink};
++  }
++  for (ui::ColorId id : std::initializer_list<ui::ColorId>{
++           kColorTabForegroundInactiveHoverFrameActive,
++           kColorTabForegroundInactiveHoverFrameInactive,
++           kColorBookmarkBarForeground}) {
++    mixer[id] = {soft};
++  }
++  for (ui::ColorId id : std::initializer_list<ui::ColorId>{
++           kColorTabForegroundInactiveFrameActive,
++           kColorTabForegroundInactiveFrameInactive,
++           kColorNewTabButtonCRForegroundFrameActive,
++           kColorNewTabButtonCRForegroundFrameInactive,
++           kColorToolbarButtonIcon,
++           kColorOmniboxTextDimmed,
++           kColorOmniboxResultsTextDimmed,
++           kColorOmniboxResultsIcon}) {
++    mixer[id] = {dim};
++  }
++  for (ui::ColorId id : std::initializer_list<ui::ColorId>{
++           kColorOmniboxResultsBackgroundHovered,
++           kColorOmniboxResultsBackgroundSelected}) {
++    mixer[id] = {fill};
++  }
++}
+diff --git a/chrome/browser/ui/color/zentrix_color_mixer.h b/chrome/browser/ui/color/zentrix_color_mixer.h
+new file mode 100644
+index 0000000..c3a3e82
+--- /dev/null
++++ b/chrome/browser/ui/color/zentrix_color_mixer.h
+@@ -0,0 +1,19 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_COLOR_ZENTRIX_COLOR_MIXER_H_
++#define CHROME_BROWSER_UI_COLOR_ZENTRIX_COLOR_MIXER_H_
++
++#include "ui/color/color_provider_key.h"
++
++namespace ui {
++class ColorProvider;
++}
++
++// Adds the black and the white look of Zentrix: the frame, the tabs and the
++// address line are all of one color, only text and light stand out.
++void AddZentrixColorMixer(ui::ColorProvider* provider,
++                          const ui::ColorProviderKey& key);
++
++#endif  // CHROME_BROWSER_UI_COLOR_ZENTRIX_COLOR_MIXER_H_
+diff --git a/chrome/browser/ui/layout_constants.cc b/chrome/browser/ui/layout_constants.cc
+index 01c89d9..e1a9a6f 100644
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -114,7 +114,7 @@ int GetLayoutConstant(LayoutConstant constant) {
+     case LayoutConstant::kTabCloseButtonSize:
+       return touch_ui ? 24 : (features::IsRoundedIconsEnabled() ? 14 : 16);
+     case LayoutConstant::kTabHeight:
+-      return 34 + GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap);
++      return 38 + GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap);
+     case LayoutConstant::kTabStripHeight:
+       return GetLayoutConstant(LayoutConstant::kTabHeight) +
+              GetLayoutConstant(LayoutConstant::kTabStripPadding);
+diff --git a/chrome/browser/ui/startup/infobar_utils.cc b/chrome/browser/ui/startup/infobar_utils.cc
+index 94d977b..8950ed1 100644
+--- a/chrome/browser/ui/startup/infobar_utils.cc
++++ b/chrome/browser/ui/startup/infobar_utils.cc
+@@ -25,7 +25,6 @@
+ #include "chrome/browser/ui/session_crashed_bubble.h"
+ #include "chrome/browser/ui/startup/automation_infobar_delegate.h"
+ #include "chrome/browser/ui/startup/bad_flags_prompt.h"
+-#include "chrome/browser/ui/startup/google_api_keys_infobar_delegate.h"
+ #include "chrome/browser/ui/startup/obsolete_system_infobar_delegate.h"
+ #include "chrome/browser/ui/startup/oscryptasync_availability_infobar_delegate.h"
+ #include "chrome/browser/ui/startup/startup_browser_creator.h"
+@@ -40,7 +39,6 @@
+ #include "components/prefs/pref_service.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "content/public/common/content_switches.h"
+-#include "google_apis/google_api_keys.h"
+ 
+ #if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt.h"
+@@ -253,20 +251,6 @@ void AddInfoBarsIfNecessary(BrowserWindowInterface* browser,
+   infobars::ContentInfoBarManager* infobar_manager =
+       infobars::ContentInfoBarManager::FromWebContents(web_contents);
+ 
+-  if (!google_apis::HasAPIKeyConfigured()) {
+-    if (infobars::IsInfoBarMigrated(
+-            infobars::InfoBarDelegate::GOOGLE_API_KEYS_INFOBAR_DELEGATE)) {
+-      if (auto* manager =
+-              infobars::BrowserInfoBarManager::From(g_browser_process)) {
+-        manager->Show(
+-            tabs::TabInterface::GetFromContents(web_contents),
+-            infobars::InfoBarDelegate::GOOGLE_API_KEYS_INFOBAR_DELEGATE);
+-      }
+-    } else {
+-      GoogleApiKeysInfoBarDelegate::Create(infobar_manager);
+-    }
+-  }
+-
+   if (ObsoleteSystem::IsObsoleteNowOrSoon()) {
+     PrefService* local_state = g_browser_process->local_state();
+     if (!local_state ||
+diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
+index 7dcdbcf..10d15f7 100644
+--- a/chrome/browser/ui/tabs/tab_menu_model.cc
++++ b/chrome/browser/ui/tabs/tab_menu_model.cc
+@@ -647,34 +647,6 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+     BuildSendTabToSelfItem(context_tab, tabs);
+   }
+ 
+-  if (controller) {
+-    AddSeparator(ui::NORMAL_SEPARATOR);
+-    const int switch_to_horizontal_id =
+-#if BUILDFLAG(IS_MAC)
+-        IDS_SWITCH_TO_HORIZONTAL_TAB_MAC;
+-#else
+-        IDS_SWITCH_TO_HORIZONTAL_TAB;
+-#endif
+-
+-    const int switch_to_vertical_id =
+-#if BUILDFLAG(IS_MAC)
+-        IDS_SWITCH_TO_VERTICAL_TAB_MAC;
+-#else
+-        IDS_SWITCH_TO_VERTICAL_TAB;
+-#endif
+-    if (controller->ShouldDisplayVerticalTabs()) {
+-      AddItemWithStringId(TabStripModel::CommandToggleVertical,
+-                          switch_to_horizontal_id);
+-    } else {
+-      AddItemWithStringId(TabStripModel::CommandToggleVertical,
+-                          switch_to_vertical_id);
+-      const user_education::DisplayNewBadge show_badge =
+-          UserEducationService::MaybeShowNewBadge(tab_strip_->profile(),
+-                                                  tabs::kVerticalTabsNewBadge);
+-      SetIsNewFeatureAt(GetItemCount() - 1, show_badge);
+-    }
+-  }
+-
+   // Append extension items for the 'tab' context if the feature is enabled.
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   if (base::FeatureList::IsEnabled(
+diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.cc b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+index 9a85574..0c18598 100644
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -27,7 +27,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterBooleanPref(prefs::kTabScrollButtonsPinnedToTabstrip, true);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, false);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsExpandOnHoverEnabled, true);
+-  registry->RegisterBooleanPref(prefs::kVerticalTabsEnabledFirstTime, false);
++  registry->RegisterBooleanPref(prefs::kVerticalTabsEnabledFirstTime, true);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsCollapsedState, false);
+   registry->RegisterIntegerPref(prefs::kVerticalTabsUncollapsedWidth,
+                                 kVerticalTabStripDefaultUncollapsedWidth);
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.cc b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.cc
+index 4eb9220..27d51ad 100644
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.cc
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.cc
+@@ -41,6 +41,15 @@
+ 
+ namespace tabs {
+ 
++namespace {
++
++// The ring lives in the horizontal strip, so the tabs always stay there.
++bool WantsVerticalTabs(const PrefService* prefs) {
++  return false;
++}
++
++}  // namespace
++
+ VerticalTabStripStateControllerImpl::VerticalTabStripStateControllerImpl(
+     BrowserWindowInterface& browser_window,
+     PrefService* pref_service,
+@@ -57,8 +66,7 @@ VerticalTabStripStateControllerImpl::VerticalTabStripStateControllerImpl(
+       browser_window_(browser_window) {
+   pref_change_registrar_.Init(pref_service_);
+ 
+-  is_vertical_tabs_enabled_ =
+-      pref_service_->GetBoolean(prefs::kVerticalTabsEnabled);
++  is_vertical_tabs_enabled_ = WantsVerticalTabs(pref_service_);
+ 
+   pref_change_registrar_.Add(
+       prefs::kVerticalTabsEnabled,
+@@ -258,8 +266,7 @@ void VerticalTabStripStateControllerImpl::NotifyCollapseChanged() {
+ }
+ 
+ void VerticalTabStripStateControllerImpl::OnModeChanged() {
+-  const bool new_enabled =
+-      pref_service_->GetBoolean(prefs::kVerticalTabsEnabled);
++  const bool new_enabled = WantsVerticalTabs(pref_service_);
+   if (new_enabled &&
+       !pref_service_->GetBoolean(prefs::kVerticalTabsEnabledFirstTime)) {
+     base::RecordAction(
+@@ -314,7 +321,7 @@ void VerticalTabStripStateControllerImpl::OnLockDestroyed() {
+   enable_state_lock_count_--;
+ 
+   if (enable_state_lock_count_ == 0) {
+-    bool new_state = pref_service_->GetBoolean(prefs::kVerticalTabsEnabled);
++    bool new_state = WantsVerticalTabs(pref_service_);
+     if (new_state != is_vertical_tabs_enabled_) {
+       is_vertical_tabs_enabled_ = new_state;
+       NotifyModeChanged();
+diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
+index de96cb2..9fecc0d 100644
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -1111,27 +1111,6 @@ void ToolsMenuModel::Build(BrowserWindowInterface* browser) {
+       this, IDC_NAME_WINDOW, IDS_NAME_WINDOW,
+       features::IsRoundedIconsEnabled() ? kWebAssetIcon : kNameWindowOldIcon);
+ 
+-  if (auto* controller = tabs::VerticalTabStripStateController::From(browser)) {
+-    if (controller->ShouldDisplayVerticalTabs()) {
+-      AddItemWithStringIdAndVectorIcon(
+-          this, IDC_TOGGLE_VERTICAL_TABS, IDS_SWITCH_TO_HORIZONTAL_TAB,
+-          features::IsRoundedIconsEnabled() ? kToolbarIcon : kToolbarOldIcon);
+-    } else {
+-      AddItemWithStringIdAndVectorIcon(
+-          this, IDC_TOGGLE_VERTICAL_TABS, IDS_SWITCH_TO_VERTICAL_TAB,
+-          base::i18n::IsRTL() ? features::IsRoundedIconsEnabled()
+-                                    ? kDockToLeftIcon
+-                                    : kDockToRightOldIcon
+-          : features::IsRoundedIconsEnabled() ? kDockToRightIcon
+-                                              : kDockToLeftOldIcon);
+-      const user_education::DisplayNewBadge show_badge =
+-          UserEducationService::MaybeShowNewBadge(browser->GetProfile(),
+-                                                  tabs::kVerticalTabsNewBadge);
+-      SetIsNewFeatureAt(GetIndexOfCommandId(IDC_TOGGLE_VERTICAL_TABS).value(),
+-                        show_badge, ui::NewBadgeType::kNew);
+-    }
+-  }
+-
+   if (CustomizeChromePageHandler::IsSupported(
+           NtpCustomBackgroundServiceFactory::GetForProfile(
+               browser->GetProfile()),
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index c5d86ed..9728ff3 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -756,7 +756,18 @@ source_set("browser_view_header") {
+ }
+ 
+ source_set("browser_view") {
+-  sources = [ "browser_view.cc" ]
++  sources = [
++    "../zentrix/zentrix_features.h",
++    "../zentrix/zentrix_menu.cc",
++    "../zentrix/zentrix_menu.h",
++    "../zentrix/zentrix_overlay.cc",
++    "../zentrix/zentrix_overlay.h",
++    "../zentrix/zentrix_paint.cc",
++    "../zentrix/zentrix_paint.h",
++    "../zentrix/zentrix_spring.h",
++    "../zentrix/zentrix_style.h",
++    "browser_view.cc",
++  ]
+   public_deps = [ ":browser_view_header" ]
+   deps = [
+     ":app_menu_button",
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 27d2638..02f14e8 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -209,6 +209,8 @@
+ #include "chrome/browser/ui/views/status_bubble_views.h"
+ #include "chrome/browser/ui/views/tab_contents/chrome_web_contents_view_focus_helper.h"
+ #include "chrome/browser/ui/views/tab_search_bubble_host.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_overlay.h"
+ #include "chrome/browser/ui/views/tabs/browser_tab_strip_controller.h"
+ #include "chrome/browser/ui/views/tabs/new_tab_button.h"
+ #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_view.h"
+@@ -819,6 +821,12 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+   side_panel_content_transition_scrim_view_->layer()->SetOpacity(0.0f);
+   side_panel_content_transition_scrim_view_->SetVisible(false);
+ 
++  // Comes last to be on top of everything else in the window.
++  if (zentrix::UsesRing(browser_)) {
++    zentrix_overlay_ =
++        AddChildView(std::make_unique<zentrix::Overlay>(this, toolbar_));
++  }
++
+ #if BUILDFLAG(IS_WIN)
+   // Create a custom JumpList and add it to an observer of TabRestoreService
+   // so we can update the custom JumpList when a tab is added or removed.
+@@ -926,6 +934,7 @@ BrowserView::~BrowserView() {
+   web_app_window_title_ = nullptr;
+   horizontal_tab_strip_region_view_ = nullptr;
+ 
++  zentrix_overlay_ = nullptr;
+   toolbar_ = nullptr;
+   top_container_separator_ = nullptr;
+   find_bar_host_view_ = nullptr;
+@@ -2248,6 +2257,9 @@ void BrowserView::UpdateReloadStopState(bool is_loading, bool force) {
+   if (reload_button) {
+     reload_button->ChangeMode(mode, force);
+   }
++  if (zentrix_overlay_) {
++    zentrix_overlay_->SetLoading(is_loading);
++  }
+ }
+ 
+ void BrowserView::UpdateToolbar(content::WebContents* contents) {
+@@ -3469,6 +3481,9 @@ void BrowserView::OnTabStripModelChanged(
+   // possible change.
+   if (selection.active_tab_changed()) {
+     toolbar_->InvalidateLayout();
++    if (zentrix_overlay_) {
++      zentrix_overlay_->OnActiveTabChanged();
++    }
+ 
+     // Update the accessible URL when the selected tab changes. This ensures
+     // that the accessibility document URL is updated for both keyboard and
+@@ -4596,6 +4611,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+   views::View::ConvertPointToTarget(parent(), this,
+                                     &point_in_browser_view_coords);
+ 
++  if (zentrix_overlay_ && zentrix_overlay_->GetVisible()) {
++    gfx::Point test_point(point);
++    if (ConvertedHitTest(parent(), zentrix_overlay_, &test_point)) {
++      return HTCLIENT;
++    }
++  }
++
+   // Check if the point is in the web_app_frame_toolbar_. Because this toolbar
+   // can entirely be within the window controls overlay area, this check needs
+   // to be done before the window controls overlay area check below.
+@@ -4740,9 +4762,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+   // caller will hit-test the window controls before finally falling back to
+   // HTCAPTION.
+   gfx::Rect tabstrip_background_bounds = bounds();
+-  gfx::Point toolbar_origin = toolbar_->origin();
+-  views::View::ConvertPointToTarget(top_container_, this, &toolbar_origin);
+-  tabstrip_background_bounds.set_height(toolbar_origin.y());
++  if (zentrix_overlay_) {
++    tabstrip_background_bounds.set_height(GetClientAreaTop());
++  } else {
++    gfx::Point toolbar_origin = toolbar_->origin();
++    views::View::ConvertPointToTarget(top_container_, this, &toolbar_origin);
++    tabstrip_background_bounds.set_height(toolbar_origin.y());
++  }
+   if (tabstrip_background_bounds.Contains(point)) {
+     return HTNOWHERE;
+   }
+@@ -4910,6 +4936,11 @@ void BrowserView::AddedToWidget() {
+ 
+   views::ClientView::AddedToWidget();
+ 
++  // The constructor runs before there is a widget with a focus manager.
++  if (!focus_manager_observation_.IsObserving()) {
++    focus_manager_observation_.Observe(GetFocusManager());
++  }
++
+ #if BUILDFLAG(IS_WIN)
+   // Register for screen capture exclusion updates. This is specific to
+   // Document PiP windows, which are fully-fledged BrowserViews.
+@@ -5029,6 +5060,7 @@ void BrowserView::AddedToWidget() {
+   layout_views.vertical_tab_strip_top_corner = vertical_tab_strip_top_corner_;
+   layout_views.organizer_tray = organizer_tray_;
+   layout_views.toolbar = toolbar_;
++  layout_views.zentrix_overlay = zentrix_overlay_;
+   layout_views.infobar_container = infobar_container_;
+   layout_views.multi_contents_view = multi_contents_view_;
+   layout_views.side_panel = side_panel_;
+@@ -5403,6 +5435,13 @@ void BrowserView::UpdateFastResizeForContentViews(bool fast_resize) {
+ }
+ 
+ int BrowserView::GetClientAreaTop() {
++  if (zentrix_overlay_) {
++    // The toolbar is a part of the tab strip here.
++    return GetTabStripVisible() && horizontal_tab_strip_region_view_
++               ? horizontal_tab_strip_region_view_->bounds().bottom()
++               : 0;
++  }
++
+   views::View* top_view = toolbar_;
+ 
+   // Get the top of the top view in browser view coordinates.
+@@ -6083,6 +6122,9 @@ void BrowserView::OnWillChangeFocus(View* focused_before, View* focused_now) {
+   UpdateAccessibleNameForRootView();
+ }
+ void BrowserView::OnDidChangeFocus(View* focused_before, View* focused_now) {
++  if (zentrix_overlay_) {
++    zentrix_overlay_->OnFocusChanged(focused_now);
++  }
+   UpdateAccessibleNameForRootView();
+ }
+ 
+diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+index 4145694..050506c 100644
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -120,6 +120,10 @@ namespace version_info {
+ enum class Channel;
+ }
+ 
++namespace zentrix {
++class Overlay;
++}
++
+ namespace views {
+ class LabelButton;
+ class NativeViewHost;
+@@ -1177,6 +1181,10 @@ class BrowserView : public BrowserWindow,
+   // The Toolbar containing the navigation buttons, menus and the address bar.
+   raw_ptr<ToolbarView> toolbar_ = nullptr;
+ 
++  // Holds the toolbar and shows it as a ring. Null in windows that have a
++  // usual toolbar. Owned by the views hierarchy.
++  raw_ptr<zentrix::Overlay> zentrix_overlay_ = nullptr;
++
+   // The OverlayView for the widget, which is used to host `top_container_`
+   // during immersive reveal.
+   // On Aura, this view is owned by the browser frame. On mac, this view is
+diff --git a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
+index 7cf0758..2cd23c5 100644
+--- a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
+@@ -46,6 +46,7 @@
+ #include "chrome/browser/ui/views/tabs/tab_style_views.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
+ #include "chrome/common/buildflags.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/tab_groups/tab_group_id.h"
+@@ -651,10 +652,14 @@ void HorizontalTabStripRegionViewOld::UpdateTabStripMargin() {
+   std::optional<int> tab_strip_left_margin;
+   int current_leading_width = 0;
+ 
+-  if (combo_button_ && ((combo_button_->start_button() &&
+-                         combo_button_->start_button()->GetVisible()) ||
+-                        (combo_button_->end_button() &&
+-                         combo_button_->end_button()->GetVisible()))) {
++  if (combo_button_ && zentrix::UsesRing(browser_view_->browser())) {
++    // The ring takes the place of the tab search button.
++    combo_button_->SetVisible(false);
++  } else if (combo_button_ &&
++             ((combo_button_->start_button() &&
++               combo_button_->start_button()->GetVisible()) ||
++              (combo_button_->end_button() &&
++               combo_button_->end_button()->GetVisible()))) {
+     combo_button_->SetPaintToLayer();
+     combo_button_->layer()->SetFillsBoundsOpaquely(false);
+     current_leading_width +=
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout.h b/chrome/browser/ui/views/frame/layout/browser_view_layout.h
+index c84c47a..69c8f6a 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout.h
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout.h
+@@ -75,6 +75,7 @@ struct BrowserViewLayoutViews {
+   raw_ptr<CustomFloatingCorner> vertical_tab_strip_top_corner = nullptr;
+   raw_ptr<OrganizerTrayView> organizer_tray = nullptr;
+   raw_ptr<views::View> toolbar = nullptr;
++  raw_ptr<views::View> zentrix_overlay = nullptr;
+   raw_ptr<InfoBarContainerView> infobar_container = nullptr;
+   raw_ptr<MultiContentsView> multi_contents_view = nullptr;
+   raw_ptr<SidePanel> side_panel = nullptr;
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_impl.cc
+index 144e42b..01045a4 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout_impl.cc
+@@ -12,6 +12,7 @@
+ #include "chrome/browser/ui/views/frame/custom_corners_background.h"
+ #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h"
+ #include "chrome/browser/ui/views/frame/multi_contents_view.h"
++#include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/views/view.h"
+ #include "ui/views/view_class_properties.h"
+@@ -367,6 +368,12 @@ void BrowserViewLayoutImpl::OnGlassModeChanged() {}
+ int BrowserViewLayoutImpl::GetDialogTop(const ProposedLayout& layout) const {
+   const int kConstrainedWindowOverlap = 3;
+   const auto* const browser_view = views().browser_view.get();
++  if (views().zentrix_overlay) {
++    // The toolbar is a part of the tab strip here.
++    const auto strip_rect = layout.GetBoundsFor(
++        views().horizontal_tab_strip_region_view, browser_view);
++    return (strip_rect ? strip_rect->bottom() : 0) + kConstrainedWindowOverlap;
++  }
+   if (const auto toolbar_rect =
+           layout.GetBoundsFor(views().toolbar, browser_view)) {
+     return toolbar_rect->bottom() - kConstrainedWindowOverlap;
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 9a3cbaa..c050734 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -48,6 +48,7 @@
+ #include "chrome/browser/ui/views/tabs/organizer/layout_constants.h"
+ #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_host.h"
+ #include "chrome/browser/ui/views/tabs/organizer/organizer_tray_view.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/gfx/geometry/insets.h"
+@@ -840,6 +841,11 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     layout.AddChild(views().window_scrim, browser_params.visual_client_area);
+   }
+ 
++  if (views().zentrix_overlay) {
++    layout.AddChild(views().zentrix_overlay, browser_params.visual_client_area,
++                    delegate().IsToolbarVisible());
++  }
++
+   BrowserLayoutParams params = layout_data_->revised_params;
+   bool needs_exclusion = true;
+   const HorizontalLayout& horizontal_layout = layout_data_->horizontal_layout;
+@@ -882,6 +888,10 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+       const int leading_margin = GetHorizontalTabStripLeadingMargin(params);
+       tabstrip_bounds = GetBoundsWithExclusion(
+           params, views().horizontal_tab_strip_region_view, leading_margin);
++      if (views().zentrix_overlay) {
++        tabstrip_bounds.Inset(
++            gfx::Insets::TLBR(0, zentrix::kTabStripLeadingSpace, 0, 0));
++      }
+       params.SetTop(tabstrip_bounds.bottom() -
+                     GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap));
+       needs_exclusion = false;
+@@ -1444,6 +1454,10 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
+       const int leading_margin = GetHorizontalTabStripLeadingMargin(params);
+       tabstrip_bounds = GetBoundsWithExclusion(
+           params, views().horizontal_tab_strip_region_view, leading_margin);
++      if (views().zentrix_overlay) {
++        tabstrip_bounds.Inset(
++            gfx::Insets::TLBR(0, zentrix::kTabStripLeadingSpace, 0, 0));
++      }
+       params.SetTop(tabstrip_bounds.bottom() -
+                     GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap));
+       needs_exclusion = false;
+diff --git a/chrome/browser/ui/views/frame/system_menu_model_builder.cc b/chrome/browser/ui/views/frame/system_menu_model_builder.cc
+index 5814020..abcdfe0 100644
+--- a/chrome/browser/ui/views/frame/system_menu_model_builder.cc
++++ b/chrome/browser/ui/views/frame/system_menu_model_builder.cc
+@@ -200,68 +200,9 @@ void SystemMenuModelBuilder::BuildSystemMenuForBrowserWindow(
+   }
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+-  if (auto* controller =
+-          tabs::VerticalTabStripStateController::From(browser())) {
+-    const bool display_vertical_tabs = controller->ShouldDisplayVerticalTabs();
+-
+-    if (!display_vertical_tabs &&
+-        base::FeatureList::IsEnabled(tabs::kTabStripUnification)) {
+-      model->AddItemWithStringId(IDC_TAB_SCROLL_BUTTONS_TOGGLE_PIN,
+-                                 IDS_TAB_SCROLL_PIN_BUTTONS_SYSTEM_MENU);
+-    }
+-
+-    model->AddSeparator(ui::NORMAL_SEPARATOR);
+-
+-    const int switch_to_horizontal_id =
+-#if BUILDFLAG(IS_MAC)
+-        IDS_SWITCH_TO_HORIZONTAL_TAB_MAC;
+-#else
+-        IDS_SWITCH_TO_HORIZONTAL_TAB;
+-#endif
+-
+-    const int switch_to_vertical_id =
+-#if BUILDFLAG(IS_MAC)
+-        IDS_SWITCH_TO_VERTICAL_TAB_MAC;
+-#else
+-        IDS_SWITCH_TO_VERTICAL_TAB;
+-#endif
+-    if (display_vertical_tabs) {
+-      model->AddItemWithStringId(IDC_TOGGLE_VERTICAL_TABS,
+-                                 switch_to_horizontal_id);
+-
+-      model->AddItemWithStringId(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE,
+-                                 controller->IsCollapsed()
+-                                     ? IDS_EXPAND_VERTICAL_TABS
+-                                     : IDS_COLLAPSE_VERTICAL_TABS);
+-      model->SetElementIdentifierAt(
+-          model->GetIndexOfCommandId(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE).value(),
+-          kToggleVerticalTabsCollapseElementId);
+-
+-      model->AddItemWithStringId(
+-          IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER,
+-          controller->IsExpandOnHoverEnabled()
+-              ? IDS_VERTICAL_TABS_DISABLE_EXPAND_ON_HOVER
+-              : IDS_VERTICAL_TABS_ENABLE_EXPAND_ON_HOVER);
+-      model->SetElementIdentifierAt(
+-          model->GetIndexOfCommandId(IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER)
+-              .value(),
+-          kToggleVerticalTabsExpandOnHoverElementId);
+-    } else {
+-      model->AddItemWithStringId(IDC_TOGGLE_VERTICAL_TABS,
+-                                 switch_to_vertical_id);
+-      const user_education::DisplayNewBadge show_badge =
+-          UserEducationService::MaybeShowNewBadge(browser()->GetProfile(),
+-                                                  tabs::kVerticalTabsNewBadge);
+-      model->SetIsNewFeatureAt(
+-          model->GetIndexOfCommandId(IDC_TOGGLE_VERTICAL_TABS).value(),
+-          show_badge, ui::NewBadgeType::kNew);
+-    }
+-    model->SetElementIdentifierAt(
+-        model->GetIndexOfCommandId(IDC_TOGGLE_VERTICAL_TABS).value(),
+-        kToggleVerticalTabsElementId);
+-
+-    model->AddItemWithStringId(IDC_VERTICAL_TABS_SEND_FEEDBACK,
+-                               IDS_VERTICAL_TABS_SEND_FEEDBACK);
++  if (base::FeatureList::IsEnabled(tabs::kTabStripUnification)) {
++    model->AddItemWithStringId(IDC_TAB_SCROLL_BUTTONS_TOGGLE_PIN,
++                               IDS_TAB_SCROLL_PIN_BUTTONS_SYSTEM_MENU);
+   }
+ 
+   if (chrome::CanOpenTaskManager()) {
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 6c8c3d3..da2a4fe 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -115,6 +115,7 @@
+ #include "chrome/browser/ui/views/toolbar/webui_toolbar_web_view.h"
+ #include "chrome/browser/ui/views/zoom/zoom_view_controller.h"
+ #include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
+ #include "chrome/browser/web_applications/link_capturing_features.h"
+@@ -369,6 +370,9 @@ void ToolbarView::Init() {
+         *this, *browser_view_,
+         /*primary_color=*/CustomCornersBackground::ToolbarTheme(),
+         /*corner_color=*/CustomCornersBackground::FrameTheme()));
++    // The ring paints what is behind the controls.
++    background()->AsA<CustomCornersBackground>()->SetVisible(
++        !zentrix::UsesRing(browser_));
+   } else if (display_mode_ == DisplayMode::kCustomTab) {
+     custom_tab_bar_ =
+         AddChildView(std::make_unique<CustomTabBarView>(browser_view_, this));
+@@ -684,6 +688,17 @@ void ToolbarView::Init() {
+     UpdateGlicButtonVisibility();
+   }
+ 
++  if (zentrix::UsesRing(browser_) && location_bar_view_) {
++    // The address comes first in the unfolded ring, the buttons follow it.
++    size_t index = 0;
++    for (views::View* view : std::initializer_list<views::View*>{
++             location_bar_view_, extensions_container_, toolbar_divider_}) {
++      if (view) {
++        ReorderChildView(view, index++);
++      }
++    }
++  }
++
+   InitLayout();
+ 
+   for (auto* button : std::array<views::Button*, 5>{back_, forward_, reload_,
+@@ -1787,6 +1802,10 @@ void ToolbarView::LayoutCommon() {
+   gfx::Insets interior_margin =
+       GetLayoutInsets(LayoutInset::TOOLBAR_INTERIOR_MARGIN);
+ 
++  if (zentrix::UsesRing(browser_)) {
++    interior_margin = gfx::Insets::VH(0, 8);
++  }
++
+   if (app_menu_button_) {
+     const bool expanded = app_menu_button_->IsLabelPresentAndVisible();
+     if (expanded) {
+@@ -1987,6 +2006,16 @@ gfx::Rect ToolbarView::GetFindBarBoundingBox(int contents_bottom) {
+     return gfx::Rect();
+   }
+ 
++  if (zentrix::UsesRing(browser_)) {
++    // The line may be folded, so the find bar hangs from the tab strip.
++    gfx::RectF strip(0, 0, browser_view_->width(),
++                     GetLayoutConstant(LayoutConstant::kTabStripHeight));
++    views::View::ConvertRectToTarget(browser_view_, GetWidget()->GetRootView(),
++                                     &strip);
++    return gfx::Rect(strip.x() + 8, strip.bottom(), strip.width() - 16,
++                     contents_bottom - strip.bottom());
++  }
++
+   gfx::Rect bounds = views::View::ConvertRectFromScreen(
+       GetWidget()->GetRootView(), location_bar_->BoundsInScreen());
+   return gfx::Rect(bounds.x(), bounds.bottom(), bounds.width(),
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_features.h b/chrome/browser/ui/views/zentrix/zentrix_features.h
+new file mode 100644
+index 0000000..2065381
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_features.h
+@@ -0,0 +1,20 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_FEATURES_H_
++#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_FEATURES_H_
++
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++
++namespace zentrix {
++
++// Whether windows of `browser` have the ring instead of the toolbar. Popups,
++// web apps and developer tools keep the usual compact address bar.
++inline bool UsesRing(const BrowserWindowInterface* browser) {
++  return browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL;
++}
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_FEATURES_H_
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.cc b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
+new file mode 100644
+index 0000000..a6f61dd
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
+@@ -0,0 +1,481 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/zentrix/zentrix_menu.h"
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <numbers>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/strings/string_util.h"
++#include "base/task/single_thread_task_runner.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_paint.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/utils/SkParsePath.h"
++#include "ui/accessibility/ax_enums.mojom.h"
++#include "ui/base/cursor/cursor.h"
++#include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/compositor/layer.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/gfx/animation/animation.h"
++#include "ui/gfx/animation/linear_animation.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/font_list.h"
++#include "ui/gfx/geometry/cubic_bezier.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/transform.h"
++#include "ui/gfx/scoped_canvas.h"
++#include "ui/gfx/text_utils.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/animation/animation_delegate_views.h"
++#include "ui/views/controls/button/button.h"
++#include "ui/views/controls/focus_ring.h"
++#include "ui/views/focus/focus_manager.h"
++#include "ui/views/view.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/widget/widget_delegate.h"
++
++namespace zentrix {
++
++namespace {
++
++constexpr float kDiscRadius = 334.f;
++constexpr float kDiscEdge = 2.f;
++constexpr float kDiscGlow = 26.f;
++constexpr int kDiscMargin = 46;
++// Distance from the ring to the middle of each item's circle.
++constexpr float kItemDistance = 216.f;
++constexpr int kItemSize = 44;
++constexpr int kItemLabelGap = 10;
++constexpr int kItemEndPadding = 12;
++
++constexpr base::TimeDelta kOpenTime = base::Milliseconds(620);
++constexpr base::TimeDelta kCloseTime = base::Milliseconds(220);
++constexpr float kDiscOpenPart = 460.f / 620;
++constexpr float kItemOpenPart = 420.f / 620;
++
++struct ItemInfo {
++  int command_id;
++  const char16_t* russian;
++  const char16_t* english;
++  // Drawn with a stroke in a square with a side of 18.
++  const char* icon;
++  float angle;
++};
++
++constexpr auto kItems = std::to_array<ItemInfo>({
++    {IDC_SHOW_HISTORY, u"История", u"History",
++     "M2.5 9a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0M9 5v4l3 2", 3.f},
++    {IDC_SHOW_DOWNLOADS, u"Загрузки", u"Downloads",
++     "M9 2.5v9M5.5 8.2L9 11.7l3.5-3.5M3 15h12", 28.f},
++    {IDC_SHOW_BOOKMARK_MANAGER, u"Закладки", u"Bookmarks",
++     "M5 2.5h8v13l-4-3.2-4 3.2z", 53.f},
++    {IDC_OPTIONS, u"Настройки", u"Settings",
++     "M2.5 5.5h6M12.5 5.5h3M2.5 12.5h3M9.5 12.5h6"
++     "M8.5 5.5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"
++     "M5.5 12.5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
++     84.f},
++});
++
++bool IsRussian() {
++  return base::StartsWith(g_browser_process->GetApplicationLocale(), "ru");
++}
++
++// How far a part of the opening animation that starts at `start` and takes
++// `length` has come.
++float Part(float progress, float start, float length) {
++  return std::clamp((progress - start) / length, 0.f, 1.f);
++}
++
++// Fast at first, then settles after going a little too far.
++float Settle(float t) {
++  return gfx::CubicBezier(.16, 1.1, .3, 1).Solve(t);
++}
++
++class ItemView : public views::Button {
++  METADATA_HEADER(ItemView, views::Button)
++
++ public:
++  ItemView(const ItemInfo& info, const Palette& palette, PressedCallback pressed)
++      : views::Button(std::move(pressed)),
++        palette_(palette),
++        label_(IsRussian() ? info.russian : info.english),
++        fonts_(gfx::FontList().DeriveWithSizeDelta(2)),
++        icon_(SkParsePath::FromSVGString(info.icon).value_or(SkPath())) {
++    GetViewAccessibility().SetRole(ax::mojom::Role::kMenuItem);
++    GetViewAccessibility().SetName(label_);
++    SetFocusBehavior(FocusBehavior::ALWAYS);
++    // The circle lights up instead.
++    views::FocusRing::Remove(this);
++    SetPaintToLayer();
++    layer()->SetFillsBoundsOpaquely(false);
++    label_width_ = gfx::GetStringWidth(label_, fonts_);
++  }
++
++  int GetWantedWidth() const {
++    return kItemSize + kItemLabelGap + label_width_ + kItemEndPadding +
++           2 * kPadding;
++  }
++
++  // Room around the circle for its glow.
++  static constexpr int kPadding = 14;
++
++  // views::Button:
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const bool lit = GetState() == STATE_HOVERED ||
++                     GetState() == STATE_PRESSED || HasFocus();
++    const gfx::RectF circle(kPadding, kPadding, kItemSize, kItemSize);
++    PaintRing(canvas, circle, 1.6f, lit ? 18.f : 0.01f, 1.f, palette_);
++
++    {
++      gfx::ScopedCanvas scoped(canvas);
++      canvas->Translate(gfx::Vector2d(kPadding + (kItemSize - 18) / 2,
++                                      kPadding + (kItemSize - 18) / 2));
++      cc::PaintFlags flags;
++      flags.setAntiAlias(true);
++      flags.setStyle(cc::PaintFlags::kStroke_Style);
++      flags.setStrokeWidth(1.6f);
++      flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
++      flags.setStrokeJoin(cc::PaintFlags::kRound_Join);
++      flags.setColor(lit ? palette_.edge : palette_.text);
++      canvas->DrawPath(icon_, flags);
++    }
++    canvas->DrawStringRect(
++        label_, fonts_, lit ? palette_.edge : palette_.text,
++        gfx::Rect(kPadding + kItemSize + kItemLabelGap, kPadding,
++                  label_width_ + kItemEndPadding, kItemSize));
++  }
++
++  void OnFocus() override {
++    views::Button::OnFocus();
++    SchedulePaint();
++  }
++
++  void OnBlur() override {
++    views::Button::OnBlur();
++    SchedulePaint();
++  }
++
++  ui::Cursor GetCursor(const ui::MouseEvent& event) override {
++    return ui::mojom::CursorType::kHand;
++  }
++
++ private:
++  const Palette palette_;
++  const std::u16string label_;
++  const gfx::FontList fonts_;
++  const SkPath icon_;
++  int label_width_ = 0;
++};
++
++BEGIN_METADATA(ItemView)
++END_METADATA
++
++}  // namespace
++
++class Menu::ContentsView : public views::View,
++                           public views::AnimationDelegateViews {
++  METADATA_HEADER(ContentsView, views::View)
++
++ public:
++  ContentsView(const Palette& palette,
++               base::RepeatingCallback<void(int)> choose,
++               base::RepeatingClosure dismiss)
++      : views::AnimationDelegateViews(this),
++        palette_(palette),
++        dismiss_(std::move(dismiss)),
++        animation_(kOpenTime, gfx::LinearAnimation::kDefaultFrameRate, this) {
++    GetViewAccessibility().SetRole(ax::mojom::Role::kMenu);
++    GetViewAccessibility().SetName(IsRussian() ? u"Меню Zentrix"
++                                               : u"Zentrix menu");
++    for (const ItemInfo& info : kItems) {
++      items_.push_back(AddChildView(std::make_unique<ItemView>(
++          info, palette, base::BindRepeating(choose, info.command_id))));
++    }
++  }
++
++  void Open() {
++    if (gfx::Animation::PrefersReducedMotion()) {
++      progress_ = 1;
++      ApplyFrame();
++      return;
++    }
++    animation_.Start();
++  }
++
++  void Close(base::OnceClosure closed) {
++    closed_ = std::move(closed);
++    if (gfx::Animation::PrefersReducedMotion()) {
++      std::move(closed_).Run();
++      return;
++    }
++    closing_ = true;
++    animation_.SetDuration(kCloseTime);
++    animation_.Start();
++  }
++
++  void FocusItem(int index) {
++    const int count = items_.size();
++    items_[(index % count + count) % count]->RequestFocus();
++  }
++
++  // views::View:
++  void Layout(PassKey) override {
++    for (size_t i = 0; i < items_.size(); ++i) {
++      const float angle = kItems[i].angle * std::numbers::pi_v<float> / 180;
++      const int side = kItemSize + 2 * ItemView::kPadding;
++      items_[i]->SetBounds(
++          std::round(kRingCenterX + std::cos(angle) * kItemDistance - side / 2),
++          std::round(kRingCenterY + std::sin(angle) * kItemDistance - side / 2),
++          items_[i]->GetWantedWidth(), side);
++    }
++    ApplyFrame();
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    // The disc grows out of the ring, and shrinks back faster.
++    float scale;
++    float opacity;
++    if (closing_) {
++      const float t = 1 - progress_;
++      scale = .06f + .94f * (1 - t * t);
++      opacity = 1 - Part(t, .6f, .4f);
++    } else {
++      scale = .06f + .94f * Settle(Part(progress_, 0, kDiscOpenPart));
++      opacity = Part(progress_, 0, .1f);
++    }
++    if (opacity > 0) {
++      Palette disc = palette_;
++      const float radius = kDiscRadius * scale;
++      canvas->SaveLayerAlpha(opacity * 255);
++      PaintRing(canvas,
++                gfx::RectF(kRingCenterX - radius, kRingCenterY - radius,
++                           2 * radius, 2 * radius),
++                kDiscEdge, kDiscGlow, 1.f, disc);
++      canvas->Restore();
++    }
++    // The ring itself stays in sight, on top of the disc.
++    PaintRing(canvas,
++              gfx::RectF(kRingCenterX - kRingSize / 2,
++                         kRingCenterY - kRingSize / 2, kRingSize, kRingSize),
++              kRingEdge, kRingGlow, 1.f, palette_);
++  }
++
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    const float dx = event.x() - kRingCenterX;
++    const float dy = event.y() - kRingCenterY;
++    const float distance = std::sqrt(dx * dx + dy * dy);
++    // On the ring, outside of the disc, or with the other button.
++    if (distance < kRingSize / 2 + kRingHitOutset || distance > kDiscRadius ||
++        event.IsRightMouseButton()) {
++      dismiss_.Run();
++    }
++    return true;
++  }
++
++  bool OnKeyPressed(const ui::KeyEvent& event) override {
++    return HandleKey(event);
++  }
++
++  bool AcceleratorPressed(const ui::Accelerator& accelerator) override {
++    switch (accelerator.key_code()) {
++      case ui::VKEY_ESCAPE:
++      case ui::VKEY_TAB:
++        dismiss_.Run();
++        return true;
++      case ui::VKEY_DOWN:
++      case ui::VKEY_RIGHT:
++        Move(1);
++        return true;
++      case ui::VKEY_UP:
++      case ui::VKEY_LEFT:
++        Move(-1);
++        return true;
++      default:
++        return false;
++    }
++  }
++
++  void AddedToWidget() override {
++    for (ui::KeyboardCode key :
++         {ui::VKEY_ESCAPE, ui::VKEY_TAB, ui::VKEY_DOWN, ui::VKEY_RIGHT,
++          ui::VKEY_UP, ui::VKEY_LEFT}) {
++      AddAccelerator(ui::Accelerator(key, ui::EF_NONE));
++    }
++  }
++
++  // views::AnimationDelegateViews:
++  void AnimationProgressed(const gfx::Animation* animation) override {
++    const float value = animation->GetCurrentValue();
++    progress_ = closing_ ? 1 - value : value;
++    ApplyFrame();
++  }
++
++  void AnimationEnded(const gfx::Animation* animation) override {
++    AnimationProgressed(animation);
++    if (closing_ && closed_) {
++      std::move(closed_).Run();
++    }
++  }
++
++ private:
++  bool HandleKey(const ui::KeyEvent& event) {
++    return AcceleratorPressed(ui::Accelerator(event));
++  }
++
++  void Move(int step) {
++    for (size_t i = 0; i < items_.size(); ++i) {
++      if (items_[i]->HasFocus()) {
++        FocusItem(static_cast<int>(i) + step);
++        return;
++      }
++    }
++    FocusItem(step > 0 ? 0 : -1);
++  }
++
++  void ApplyFrame() {
++    for (size_t i = 0; i < items_.size(); ++i) {
++      // The items fly out of the ring one after another.
++      const float start = (50.f + 35.f * i) / 620;
++      const float t =
++          closing_ ? progress_ : Part(progress_, start, kItemOpenPart);
++      const float way = closing_ ? t : Settle(t);
++      const float opacity = closing_ ? Part(t, .5f, .5f) : Part(t, 0, .38f);
++      const float angle = kItems[i].angle * std::numbers::pi_v<float> / 180;
++      gfx::Transform transform;
++      transform.Translate(
++          -std::cos(angle) * kItemDistance * .7f * (1 - way),
++          -std::sin(angle) * kItemDistance * .7f * (1 - way));
++      const float middle = ItemView::kPadding + kItemSize / 2.f;
++      transform.Translate(middle, middle);
++      transform.Scale(.5f + .5f * way, .5f + .5f * way);
++      transform.Translate(-middle, -middle);
++      items_[i]->SetTransform(transform);
++      items_[i]->layer()->SetOpacity(opacity);
++    }
++    SchedulePaint();
++  }
++
++  const Palette palette_;
++  const base::RepeatingClosure dismiss_;
++  std::vector<raw_ptr<ItemView>> items_;
++  gfx::LinearAnimation animation_;
++  base::OnceClosure closed_;
++  float progress_ = 0;
++  bool closing_ = false;
++};
++
++BEGIN_METADATA(Menu, ContentsView)
++END_METADATA
++
++Menu::Menu(views::Widget* parent,
++           const gfx::Rect& window_bounds_in_screen,
++           const Palette& palette,
++           bool focus_first_item,
++           CommandCallback run_command,
++           base::OnceClosure on_closed)
++    : run_command_(std::move(run_command)), on_closed_(std::move(on_closed)) {
++  delegate_ = std::make_unique<views::WidgetDelegate>();
++  delegate_->SetAccessibleWindowRole(ax::mojom::Role::kMenu);
++  delegate_->SetAccessibleTitle(IsRussian() ? u"Меню Zentrix" : u"Zentrix menu");
++  contents_ = delegate_->SetContentsView(std::make_unique<ContentsView>(
++      palette,
++      base::BindRepeating(&Menu::OnItemChosen, base::Unretained(this)),
++      base::BindRepeating(&Menu::Close, base::Unretained(this))));
++
++  gfx::Rect bounds(
++      window_bounds_in_screen.origin(),
++      gfx::Size(static_cast<int>(kRingCenterX + kDiscRadius) + kDiscMargin,
++                static_cast<int>(kRingCenterY + kDiscRadius) + kDiscMargin));
++  bounds.Intersect(window_bounds_in_screen);
++
++  widget_ = std::make_unique<views::Widget>();
++  views::Widget::InitParams params(
++      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
++      views::Widget::InitParams::TYPE_BUBBLE);
++  params.delegate = delegate_.get();
++  params.name = "ZentrixMenu";
++  params.parent = parent->GetNativeView();
++  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++  params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
++  params.activatable = views::Widget::InitParams::Activatable::kYes;
++  params.bounds = bounds;
++  widget_->Init(std::move(params));
++  widget_observation_.Observe(widget_.get());
++  parent_observation_.Observe(parent);
++  widget_->Show();
++  widget_->Activate();
++  contents_->Open();
++  if (focus_first_item) {
++    contents_->FocusItem(0);
++  }
++}
++
++Menu::~Menu() {
++  widget_observation_.Reset();
++  parent_observation_.Reset();
++  contents_ = nullptr;
++  widget_.reset();
++}
++
++void Menu::Close() {
++  if (!on_closed_) {
++    return;
++  }
++  // The callback deletes the menu, which must not happen in the middle of an
++  // event or an animation step.
++  auto closed = base::BindOnce(
++      [](base::OnceClosure on_closed) {
++        base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++            FROM_HERE, std::move(on_closed));
++      },
++      std::move(on_closed_));
++  if (contents_) {
++    contents_->Close(std::move(closed));
++  } else {
++    std::move(closed).Run();
++  }
++}
++
++void Menu::OnWidgetActivationChanged(views::Widget* widget, bool active) {
++  if (widget != widget_.get()) {
++    return;
++  }
++  if (active) {
++    was_active_ = true;
++  } else if (was_active_) {
++    Close();
++  }
++}
++
++void Menu::OnWidgetDestroying(views::Widget* widget) {
++  if (widget == widget_.get()) {
++    widget_observation_.Reset();
++    contents_ = nullptr;
++  } else {
++    parent_observation_.Reset();
++  }
++  Close();
++}
++
++void Menu::OnItemChosen(int command_id) {
++  if (!on_closed_) {
++    return;
++  }
++  CommandCallback run_command = run_command_;
++  Close();
++  run_command.Run(command_id);
++}
++
++}  // namespace zentrix
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.h b/chrome/browser/ui/views/zentrix/zentrix_menu.h
+new file mode 100644
+index 0000000..99e05de
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_menu.h
+@@ -0,0 +1,71 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
++#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
++
++#include <memory>
++
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/scoped_observation.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
++#include "ui/views/widget/widget_observer.h"
++
++namespace gfx {
++class Rect;
++}
++
++namespace views {
++class Widget;
++class WidgetDelegate;
++}
++
++namespace zentrix {
++
++// The arc that the ring opens into on a right click: history, downloads,
++// bookmarks and settings. It has a window of its own because the page under it
++// would get the mouse otherwise.
++class Menu : public views::WidgetObserver {
++ public:
++  using CommandCallback = base::RepeatingCallback<void(int command_id)>;
++
++  // `on_closed` may delete the menu.
++  Menu(views::Widget* parent,
++       const gfx::Rect& window_bounds_in_screen,
++       const Palette& palette,
++       bool focus_first_item,
++       CommandCallback run_command,
++       base::OnceClosure on_closed);
++  Menu(const Menu&) = delete;
++  Menu& operator=(const Menu&) = delete;
++  ~Menu() override;
++
++  void Close();
++
++  // views::WidgetObserver:
++  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
++  void OnWidgetDestroying(views::Widget* widget) override;
++
++ private:
++  class ContentsView;
++
++  void OnItemChosen(int command_id);
++
++  // Has to outlive the widget.
++  std::unique_ptr<views::WidgetDelegate> delegate_;
++  std::unique_ptr<views::Widget> widget_;
++  raw_ptr<ContentsView> contents_ = nullptr;
++  CommandCallback run_command_;
++  base::OnceClosure on_closed_;
++  bool was_active_ = false;
++  base::ScopedObservation<views::Widget, views::WidgetObserver>
++      widget_observation_{this};
++  base::ScopedObservation<views::Widget, views::WidgetObserver>
++      parent_observation_{this};
++};
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.cc b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
+new file mode 100644
+index 0000000..b2bf022
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
+@@ -0,0 +1,611 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/zentrix/zentrix_overlay.h"
++
++#include <algorithm>
++#include <cmath>
++#include <memory>
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/scoped_observation.h"
++#include "base/strings/string_util.h"
++#include "base/task/single_thread_task_runner.h"
++#include "cc/paint/paint_flags.h"
++#include "cc/paint/paint_shader.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/layout_constants.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/tab_style.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/contents_web_view.h"
++#include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_menu.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_paint.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
++#include "chrome/common/webui_url_constants.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/common/url_constants.h"
++#include "third_party/skia/include/core/SkPathBuilder.h"
++#include "ui/accessibility/ax_enums.mojom.h"
++#include "ui/base/cursor/cursor.h"
++#include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
++#include "ui/compositor/layer.h"
++#include "ui/compositor/scoped_layer_animation_settings.h"
++#include "ui/gfx/animation/animation.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/rect_conversions.h"
++#include "ui/gfx/geometry/skia_conversions.h"
++#include "ui/gfx/scoped_canvas.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/background.h"
++#include "ui/views/view_observer.h"
++#include "ui/views/view_targeter.h"
++#include "ui/views/widget/widget.h"
++
++namespace zentrix {
++
++namespace {
++
++// Room around the line for its glow.
++constexpr int kGlowMargin = 30;
++// The strip of light under the open tab.
++constexpr int kLightHeight = 24;
++constexpr float kLightLineTop = 10.f;
++// Seconds that light takes to run once around the ring.
++constexpr double kTurnSeconds = .85;
++constexpr base::TimeDelta kScrimFade = base::Milliseconds(200);
++constexpr base::TimeDelta kLongestAnimation = base::Minutes(10);
++
++int GetStripHeight() {
++  return GetLayoutConstant(LayoutConstant::kTabStripHeight) -
++         GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap);
++}
++
++bool IsRussian() {
++  return base::StartsWith(g_browser_process->GetApplicationLocale(), "ru");
++}
++
++bool IsNewTab(content::WebContents* contents) {
++  if (!contents) {
++    return true;
++  }
++  const GURL& url = contents->GetVisibleURL();
++  return url.is_empty() || url.IsAboutBlank() ||
++         (url.SchemeIs(content::kChromeUIScheme) &&
++          (url.host() == chrome::kChromeUINewTabHost ||
++           url.host() == chrome::kChromeUINewTabPageHost ||
++           url.host() == chrome::kChromeUINewTabPageThirdPartyHost));
++}
++
++}  // namespace
++
++// Paints the ring and holds the toolbar while the ring is a line.
++class Overlay::RingView : public views::View {
++  METADATA_HEADER(RingView, views::View)
++
++ public:
++  explicit RingView(Overlay* overlay) : overlay_(overlay) {
++    SetPaintToLayer();
++    layer()->SetFillsBoundsOpaquely(false);
++    layer()->SetName("ZentrixRing");
++    const std::u16string name =
++        IsRussian() ? u"Адрес и поиск" : u"Address and search";
++    GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
++    GetViewAccessibility().SetName(name);
++  }
++
++  // Paints anew the place where the ring was and the place where it is.
++  void Refresh() {
++    gfx::Rect now = gfx::ToEnclosingRect(ToLocal(overlay_->GetRingRect()));
++    now.Outset(kGlowMargin);
++    gfx::Rect changed = now;
++    changed.Union(painted_);
++    painted_ = now;
++    SchedulePaintInRect(changed);
++  }
++
++  // views::View:
++  void OnPaint(gfx::Canvas* canvas) override {
++    const Palette palette =
++        GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
++    const gfx::RectF rect = ToLocal(overlay_->GetRingRect());
++    const float busy = overlay_->busy_.value;
++    PaintRing(canvas, rect, std::max(1.f, overlay_->edge_.value),
++              std::max(0.f, overlay_->glow_.value), 1.f - .72f * busy, palette);
++    if (busy <= .01f) {
++      return;
++    }
++    // Light runs around the ring while the page loads.
++    const base::TimeDelta elapsed =
++        base::TimeTicks::Now() - overlay_->loading_since_;
++    const double angle = gfx::Animation::PrefersReducedMotion()
++                             ? 0
++                             : elapsed.InSecondsF() / kTurnSeconds * 360;
++    gfx::RectF orbit = rect;
++    orbit.Inset(overlay_->edge_.value / 2);
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setStyle(cc::PaintFlags::kStroke_Style);
++    flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
++    const auto draw_arc = [&](SkColor color, float width, float opacity) {
++      SkColor4f color4f = SkColor4f::FromColor(color);
++      color4f.fA = opacity;
++      flags.setColor(color4f);
++      flags.setStrokeWidth(width);
++      SkPathBuilder arc;
++      arc.addArc(gfx::RectFToSkRect(orbit), std::fmod(angle, 360.0) - 90, 86);
++      canvas->sk_canvas()->drawPath(arc.detach(), flags);
++    };
++    draw_arc(palette.glow, 5.f, .35f * busy);
++    draw_arc(palette.edge, 2.2f, busy);
++  }
++
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    if (event.IsOnlyLeftMouseButton()) {
++      overlay_->browser_view_->SetFocusToLocationBar(
++          /*is_user_initiated=*/true);
++    }
++    return true;
++  }
++
++  void OnMouseReleased(const ui::MouseEvent& event) override {
++    if (event.IsOnlyRightMouseButton() && !overlay_->is_open()) {
++      overlay_->ShowMenu(/*from_keyboard=*/false);
++    }
++  }
++
++  void OnGestureEvent(ui::GestureEvent* event) override {
++    if (event->type() == ui::EventType::kGestureTap) {
++      overlay_->browser_view_->SetFocusToLocationBar(
++          /*is_user_initiated=*/true);
++      event->SetHandled();
++    } else if (event->type() == ui::EventType::kGestureLongPress) {
++      overlay_->ShowMenu(/*from_keyboard=*/false);
++      event->SetHandled();
++    } else if (event->type() == ui::EventType::kGestureTapDown) {
++      event->SetHandled();
++    }
++  }
++
++  ui::Cursor GetCursor(const ui::MouseEvent& event) override {
++    return overlay_->is_open() ? ui::Cursor()
++                               : ui::Cursor(ui::mojom::CursorType::kHand);
++  }
++
++ private:
++  gfx::RectF ToLocal(gfx::RectF rect) const {
++    rect.Offset(-x(), -y());
++    return rect;
++  }
++
++  const raw_ptr<Overlay> overlay_;
++  gfx::Rect painted_;
++};
++
++BEGIN_METADATA(Overlay, RingView)
++END_METADATA
++
++class Overlay::LightView : public views::View {
++  METADATA_HEADER(LightView, views::View)
++
++ public:
++  explicit LightView(Overlay* overlay) : overlay_(overlay) {
++    SetPaintToLayer();
++    layer()->SetFillsBoundsOpaquely(false);
++    layer()->SetName("ZentrixLight");
++    SetCanProcessEventsWithinSubtree(false);
++    GetViewAccessibility().SetIsInvisible(true);
++  }
++
++  // views::View:
++  void OnPaint(gfx::Canvas* canvas) override {
++    const float left = overlay_->light_left_.value;
++    const float right = overlay_->light_right_.value;
++    if (right - left < 4) {
++      return;
++    }
++    const Palette palette =
++        GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
++    const float middle = (left + right) / 2;
++    const float half = (right - left) / 2;
++
++    SkColor4f glow = SkColor4f::FromColor(palette.glow);
++    glow.fA = .55f;
++    SkColor4f clear = glow;
++    clear.fA = 0;
++    const SkColor4f glow_colors[] = {glow, clear};
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setShader(cc::PaintShader::MakeRadialGradient(
++        SkPoint::Make(0, 0), half, glow_colors, nullptr, 2,
++        SkTileMode::kClamp));
++    {
++      // A circle squeezed into a flat ellipse.
++      gfx::ScopedCanvas scoped(canvas);
++      canvas->sk_canvas()->translate(middle, kLightHeight * .46f);
++      canvas->sk_canvas()->scale(1, kLightHeight / 2.f / half);
++      canvas->DrawRect(gfx::RectF(-half, -half, 2 * half, 2 * half), flags);
++    }
++
++    const SkColor4f edge = SkColor4f::FromColor(palette.edge);
++    SkColor4f no_edge = edge;
++    no_edge.fA = 0;
++    const SkColor4f line_colors[] = {no_edge, edge, edge, no_edge};
++    const SkScalar stops[] = {0, .14f, .86f, 1};
++    const SkPoint ends[] = {{left, 0}, {right, 0}};
++    flags.setShader(cc::PaintShader::MakeLinearGradient(
++        ends, line_colors, stops, 4, SkTileMode::kClamp));
++    canvas->DrawRect(gfx::RectF(left, kLightLineTop, right - left, 2), flags);
++  }
++
++ private:
++  const raw_ptr<Overlay> overlay_;
++};
++
++BEGIN_METADATA(Overlay, LightView)
++END_METADATA
++
++class Overlay::TabObserver : public views::ViewObserver {
++ public:
++  TabObserver(Overlay* overlay, views::View* tab) : overlay_(overlay) {
++    observation_.Observe(tab);
++  }
++
++  bool IsObserving(views::View* tab) const {
++    return observation_.IsObservingSource(tab);
++  }
++
++  // views::ViewObserver:
++  void OnViewBoundsChanged(views::View* observed_view) override {
++    overlay_->UpdateLightTarget();
++  }
++
++  void OnViewIsDeleting(views::View* observed_view) override {
++    observation_.Reset();
++  }
++
++ private:
++  const raw_ptr<Overlay> overlay_;
++  base::ScopedObservation<views::View, views::ViewObserver> observation_{this};
++};
++
++Overlay::Overlay(BrowserView* browser_view, ToolbarView* toolbar)
++    : views::AnimationDelegateViews(this),
++      browser_view_(browser_view),
++      toolbar_(toolbar),
++      animation_(kLongestAnimation,
++                 gfx::LinearAnimation::kDefaultFrameRate,
++                 this) {
++  SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
++  GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
++  GetViewAccessibility().SetName(std::string(),
++                                 ax::mojom::NameFrom::kAttributeExplicitlyEmpty);
++
++  scrim_ = AddChildView(std::make_unique<views::View>());
++  scrim_->SetPaintToLayer();
++  scrim_->layer()->SetFillsBoundsOpaquely(false);
++  scrim_->layer()->SetOpacity(0);
++  scrim_->SetCanProcessEventsWithinSubtree(false);
++  scrim_->GetViewAccessibility().SetIsInvisible(true);
++
++  light_ = AddChildView(std::make_unique<LightView>(this));
++  ring_ = AddChildView(std::make_unique<RingView>(this));
++
++  // The toolbar leaves its usual place and becomes the inside of the line.
++  ring_->AddChildView(toolbar_.get());
++  toolbar_->SetPaintToLayer();
++  toolbar_->layer()->SetFillsBoundsOpaquely(false);
++
++  for (Spring* spring : {&center_x_, &center_y_, &width_, &height_}) {
++    spring->damping_ratio = .86f;
++  }
++  light_left_.damping_ratio = light_right_.damping_ratio = .95f;
++  busy_.stiffness = 220;
++  UpdateToolbar();
++}
++
++Overlay::~Overlay() {
++  // The menu calls back when it closes.
++  weak_factory_.InvalidateWeakPtrs();
++  menu_.reset();
++  animation_.Stop();
++}
++
++void Overlay::OnFocusChanged(views::View* focused) {
++  if (focused && toolbar_->Contains(focused)) {
++    SetOpen(true);
++    return;
++  }
++  if (!open_) {
++    return;
++  }
++  // Focus also goes away when another window or a bubble of this one becomes
++  // active. The line stays then, so decide once things have settled.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&Overlay::CloseIfFocusLeft, weak_factory_.GetWeakPtr()));
++}
++
++void Overlay::CloseIfFocusLeft() {
++  const views::Widget* widget = GetWidget();
++  if (!widget || !widget->IsActive()) {
++    return;
++  }
++  const views::View* focused = widget->GetFocusManager()->GetFocusedView();
++  if (!focused || !toolbar_->Contains(focused)) {
++    SetOpen(false);
++  }
++}
++
++void Overlay::SetLoading(bool loading) {
++  if (loading_ == loading) {
++    return;
++  }
++  loading_ = loading;
++  if (loading && busy_.value < .01f) {
++    loading_since_ = base::TimeTicks::Now();
++  }
++  UpdateTargets();
++}
++
++void Overlay::OnActiveTabChanged() {
++  // The strip learns about the change after the browser window does.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(
++          [](base::WeakPtr<Overlay> overlay) {
++            if (overlay) {
++              overlay->UpdateLightTarget();
++              overlay->UpdateScrim();
++            }
++          },
++          weak_factory_.GetWeakPtr()));
++}
++
++void Overlay::ShowMenu(bool from_keyboard) {
++  if (menu_ || !GetWidget()) {
++    return;
++  }
++  if (open_) {
++    if (auto* contents = browser_view_->GetActiveContentsWebView()) {
++      contents->RequestFocus();
++    }
++    SetOpen(false);
++  }
++  const auto run_command = [](base::WeakPtr<Overlay> overlay, int command) {
++    if (overlay) {
++      overlay->GetWidget()->Activate();
++      chrome::ExecuteCommand(overlay->browser_view_->browser(), command);
++    }
++  };
++  const auto on_closed = [](base::WeakPtr<Overlay> overlay) {
++    if (overlay) {
++      overlay->menu_.reset();
++      overlay->UpdateScrim();
++    }
++  };
++  menu_ = std::make_unique<Menu>(
++      GetWidget(), GetBoundsInScreen(),
++      GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive)),
++      from_keyboard,
++      base::BindRepeating(run_command, weak_factory_.GetWeakPtr()),
++      base::BindOnce(on_closed, weak_factory_.GetWeakPtr()));
++  UpdateScrim();
++}
++
++void Overlay::Layout(PassKey) {
++  const int strip = GetStripHeight();
++  scrim_->SetBounds(0, strip, width(), std::max(0, height() - strip));
++  light_->SetBounds(0, strip - 15, width(), kLightHeight);
++
++  const gfx::Rect line = GetLineBounds();
++  gfx::Rect ring_bounds = line;
++  ring_bounds.Outset(kGlowMargin);
++  ring_->SetBoundsRect(ring_bounds);
++  toolbar_->SetBounds(kGlowMargin, kGlowMargin, line.width(), line.height());
++  LayoutSuperclass<views::View>(this);
++
++  UpdateTargets();
++  if (!placed_ && width() > 0) {
++    placed_ = true;
++    SnapAll();
++  }
++  UpdateLightTarget();
++}
++
++void Overlay::OnThemeChanged() {
++  views::View::OnThemeChanged();
++  const Palette palette =
++      GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
++  scrim_->SetBackground(views::CreateSolidBackground(palette.scrim));
++  ring_->SchedulePaint();
++  light_->SchedulePaint();
++}
++
++bool Overlay::DoesIntersectRect(const views::View* target,
++                                const gfx::Rect& rect) const {
++  if (target != this) {
++    return views::ViewTargeterDelegate::DoesIntersectRect(target, rect);
++  }
++  if (open_) {
++    return GetLineBounds().Intersects(rect);
++  }
++  gfx::RectF hit(kRingCenterX - kRingSize / 2, kRingCenterY - kRingSize / 2,
++                 kRingSize, kRingSize);
++  hit.Outset(kRingHitOutset);
++  return gfx::ToEnclosingRect(hit).Intersects(rect);
++}
++
++void Overlay::AnimationProgressed(const gfx::Animation* animation) {
++  const base::TimeTicks now = base::TimeTicks::Now();
++  const float seconds = std::clamp(
++      static_cast<float>((now - last_frame_).InSecondsF()), .001f, .05f);
++  last_frame_ = now;
++
++  bool moving = false;
++  for (Spring* spring :
++       {&center_x_, &center_y_, &width_, &height_, &edge_, &glow_}) {
++    moving |= spring->Step(seconds);
++  }
++  moving |= busy_.Step(seconds, .005f);
++
++  // The edge that leads hurries and the other one catches up, so the light
++  // flows from tab to tab.
++  const bool to_right = light_left_.target > light_left_.value;
++  light_left_.stiffness = to_right ? 210 : 560;
++  light_right_.stiffness = to_right ? 560 : 210;
++  bool light_moving = light_left_.Step(seconds);
++  light_moving |= light_right_.Step(seconds);
++
++  ApplyFrame();
++  if (light_moving) {
++    light_->SchedulePaint();
++  }
++  const bool spinning =
++      busy_.target > 0 && !gfx::Animation::PrefersReducedMotion();
++  if (!moving && !light_moving && !spinning) {
++    animation_.Stop();
++  }
++}
++
++void Overlay::AnimationEnded(const gfx::Animation* animation) {
++  if (busy_.target > 0 && animation_.GetCurrentValue() >= 1) {
++    Animate();
++  }
++}
++
++void Overlay::SetOpen(bool open) {
++  if (open_ == open) {
++    return;
++  }
++  open_ = open;
++  UpdateToolbar();
++  UpdateTargets();
++  UpdateScrim();
++}
++
++gfx::Rect Overlay::GetLineBounds() const {
++  const int available = width() - kLineX - kLineTrailingSpace;
++  return gfx::Rect(kLineX, kLineY, std::clamp(available, 200, kLineMaxWidth),
++                   kLineHeight);
++}
++
++gfx::RectF Overlay::GetRingRect() const {
++  const float width = std::max(10.f, width_.value);
++  const float height = std::max(10.f, height_.value);
++  return gfx::RectF(center_x_.value - width / 2, center_y_.value - height / 2,
++                    width, height);
++}
++
++void Overlay::UpdateTargets() {
++  if (open_) {
++    const gfx::RectF line(GetLineBounds());
++    center_x_.target = line.CenterPoint().x();
++    center_y_.target = line.CenterPoint().y();
++    width_.target = line.width();
++    height_.target = line.height();
++    edge_.target = kLineEdge;
++    glow_.target = kLineGlow;
++  } else {
++    center_x_.target = kRingCenterX;
++    center_y_.target = kRingCenterY;
++    width_.target = height_.target = kRingSize;
++    edge_.target = kRingEdge;
++    glow_.target = kRingGlow;
++  }
++  busy_.target = loading_ && !open_ ? 1 : 0;
++  Animate();
++}
++
++void Overlay::UpdateLightTarget() {
++  tabs::TabInterface* tab =
++      browser_view_->browser()->GetTabStripModel()->GetActiveTab();
++  TabStripRegionView* strip = browser_view_->tab_strip_view();
++  views::View* tab_view =
++      tab && strip ? strip->GetTabAnchorView(tab->GetHandle()) : nullptr;
++  if (!tab_view) {
++    return;
++  }
++  if (!tab_observer_ || !tab_observer_->IsObserving(tab_view)) {
++    tab_observer_ = std::make_unique<TabObserver>(this, tab_view);
++  }
++  gfx::RectF bounds(tab_view->GetLocalBounds());
++  views::View::ConvertRectToTarget(tab_view, this, &bounds);
++  const float inset = TabStyle::Get()->GetBottomExtensionWidth() - 2;
++  light_left_.target = bounds.x() + inset;
++  light_right_.target = std::max(bounds.right() - inset, bounds.x() + inset);
++  if (!light_placed_ && bounds.width() > 0) {
++    light_placed_ = true;
++    light_left_.Snap();
++    light_right_.Snap();
++    light_->SchedulePaint();
++  }
++  Animate();
++}
++
++void Overlay::UpdateScrim() {
++  const bool shown = (open_ || menu_) &&
++                     !IsNewTab(browser_view_->GetActiveWebContents());
++  ui::ScopedLayerAnimationSettings settings(scrim_->layer()->GetAnimator());
++  settings.SetTransitionDuration(gfx::Animation::PrefersReducedMotion()
++                                     ? base::TimeDelta()
++                                     : kScrimFade);
++  settings.SetPreemptionStrategy(
++      ui::LayerAnimator::IMMEDIATELY_ANIMATE_TO_NEW_TARGET);
++  scrim_->layer()->SetOpacity(shown ? 1 : 0);
++}
++
++void Overlay::UpdateToolbar() {
++  // The controls show up once there is enough of the line to hold them. They
++  // are never hidden with SetVisible(): bubbles are anchored to them.
++  const float full = GetLineBounds().width();
++  const float progress =
++      std::clamp((width_.value / full - .6f) / .35f, 0.f, 1.f);
++  toolbar_->layer()->SetOpacity(progress);
++  toolbar_->SetCanProcessEventsWithinSubtree(open_);
++}
++
++void Overlay::ApplyFrame() {
++  UpdateToolbar();
++  ring_->Refresh();
++}
++
++void Overlay::Animate() {
++  if (!placed_) {
++    return;
++  }
++  if (gfx::Animation::PrefersReducedMotion()) {
++    SnapAll();
++    return;
++  }
++  if (!animation_.is_animating()) {
++    last_frame_ = base::TimeTicks::Now();
++    animation_.Start();
++  }
++}
++
++void Overlay::SnapAll() {
++  for (Spring* spring :
++       {&center_x_, &center_y_, &width_, &height_, &edge_, &glow_, &busy_,
++        &light_left_, &light_right_}) {
++    spring->Snap();
++  }
++  ApplyFrame();
++  light_->SchedulePaint();
++}
++
++BEGIN_METADATA(Overlay)
++END_METADATA
++
++}  // namespace zentrix
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.h b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
+new file mode 100644
+index 0000000..a77abc8
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
+@@ -0,0 +1,110 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_OVERLAY_H_
++#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_OVERLAY_H_
++
++#include <memory>
++
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/time/time.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_spring.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/gfx/animation/linear_animation.h"
++#include "ui/views/animation/animation_delegate_views.h"
++#include "ui/views/view.h"
++#include "ui/views/view_targeter_delegate.h"
++
++class BrowserView;
++class ToolbarView;
++
++namespace zentrix {
++
++class Menu;
++
++// The layer of the Zentrix interface over the whole browser window: the ring
++// that unfolds into the address line, the strip of light under the open tab
++// and the scrim over the page. It takes over the toolbar, whose controls
++// become the contents of the unfolded line.
++//
++// The line is unfolded for as long as something in it has focus.
++class Overlay : public views::View,
++                public views::ViewTargeterDelegate,
++                public views::AnimationDelegateViews {
++  METADATA_HEADER(Overlay, views::View)
++
++ public:
++  Overlay(BrowserView* browser_view, ToolbarView* toolbar);
++  Overlay(const Overlay&) = delete;
++  Overlay& operator=(const Overlay&) = delete;
++  ~Overlay() override;
++
++  bool is_open() const { return open_; }
++
++  // `focused` is the view of the browser window that has focus now, if any.
++  void OnFocusChanged(views::View* focused);
++  void SetLoading(bool loading);
++  // Points the light at the tab that is open now.
++  void OnActiveTabChanged();
++  void ShowMenu(bool from_keyboard);
++
++  // views::View:
++  void Layout(PassKey) override;
++  void OnThemeChanged() override;
++
++  // views::ViewTargeterDelegate:
++  bool DoesIntersectRect(const views::View* target,
++                         const gfx::Rect& rect) const override;
++
++  // views::AnimationDelegateViews:
++  void AnimationProgressed(const gfx::Animation* animation) override;
++  void AnimationEnded(const gfx::Animation* animation) override;
++
++ private:
++  class RingView;
++  class LightView;
++  class TabObserver;
++
++  void SetOpen(bool open);
++  void CloseIfFocusLeft();
++  gfx::Rect GetLineBounds() const;
++  gfx::RectF GetRingRect() const;
++  void UpdateTargets();
++  void UpdateLightTarget();
++  void UpdateScrim();
++  void UpdateToolbar();
++  void ApplyFrame();
++  void Animate();
++  void SnapAll();
++
++  const raw_ptr<BrowserView> browser_view_;
++  raw_ptr<ToolbarView> toolbar_;
++  raw_ptr<views::View> scrim_ = nullptr;
++  raw_ptr<LightView> light_ = nullptr;
++  raw_ptr<RingView> ring_ = nullptr;
++  std::unique_ptr<Menu> menu_;
++
++  bool open_ = false;
++  bool loading_ = false;
++  // False until the first layout: nothing flies in when a window opens.
++  bool placed_ = false;
++  bool light_placed_ = false;
++
++  Spring center_x_, center_y_, width_, height_, edge_, glow_;
++  // 0 when the ring is whole, 1 when light is running around it.
++  Spring busy_;
++  Spring light_left_, light_right_;
++
++  base::TimeTicks last_frame_;
++  base::TimeTicks loading_since_;
++  gfx::LinearAnimation animation_;
++  // Follows the open tab while it moves.
++  std::unique_ptr<TabObserver> tab_observer_;
++  base::WeakPtrFactory<Overlay> weak_factory_{this};
++};
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_OVERLAY_H_
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_paint.cc b/chrome/browser/ui/views/zentrix/zentrix_paint.cc
+new file mode 100644
+index 0000000..bbd1b8e
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_paint.cc
+@@ -0,0 +1,81 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/zentrix/zentrix_paint.h"
++
++#include <algorithm>
++
++#include "cc/paint/draw_looper.h"
++#include "cc/paint/paint_flags.h"
++#include "third_party/skia/include/core/SkRRect.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/skia_conversions.h"
++#include "ui/gfx/scoped_canvas.h"
++
++namespace zentrix {
++
++namespace {
++
++sk_sp<cc::DrawLooper> GlowLooper(float sigma, SkColor color, float opacity) {
++  SkColor4f glow = SkColor4f::FromColor(color);
++  glow.fA *= opacity;
++  cc::DrawLooperBuilder builder;
++  // Only the shadow is painted, never the shape that casts it.
++  builder.AddShadow({0, 0}, sigma, glow, /*flags=*/0);
++  return builder.Detach();
++}
++
++}  // namespace
++
++void PaintRing(gfx::Canvas* canvas,
++               const gfx::RectF& bounds,
++               float edge,
++               float glow,
++               float edge_opacity,
++               const Palette& palette) {
++  const float radius = std::min(bounds.width(), bounds.height()) / 2;
++  const SkRRect outline =
++      SkRRect::MakeRectXY(gfx::RectFToSkRect(bounds), radius, radius);
++
++  // The light around the ring.
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setColor(SkColors::kBlack);
++  flags.setLooper(GlowLooper(glow / 2, palette.glow, .75f * edge_opacity));
++  SkRRect spread = outline;
++  spread.outset(glow * .12f, glow * .12f);
++  canvas->sk_canvas()->drawRRect(spread, flags);
++
++  cc::PaintFlags fill;
++  fill.setAntiAlias(true);
++  fill.setColor(palette.background);
++  canvas->sk_canvas()->drawRRect(outline, fill);
++
++  SkRRect middle = outline;
++  middle.inset(edge / 2, edge / 2);
++  {
++    // The same light inside it.
++    gfx::ScopedCanvas scoped(canvas);
++    canvas->sk_canvas()->clipRRect(outline, SkClipOp::kIntersect,
++                                   /*antialias=*/true);
++    cc::PaintFlags inner;
++    inner.setAntiAlias(true);
++    inner.setStyle(cc::PaintFlags::kStroke_Style);
++    inner.setStrokeWidth(edge);
++    inner.setColor(SkColors::kBlack);
++    inner.setLooper(GlowLooper(glow * .4f, palette.glow, .5f * edge_opacity));
++    canvas->sk_canvas()->drawRRect(middle, inner);
++  }
++
++  cc::PaintFlags stroke;
++  stroke.setAntiAlias(true);
++  stroke.setStyle(cc::PaintFlags::kStroke_Style);
++  stroke.setStrokeWidth(edge);
++  SkColor4f edge_color = SkColor4f::FromColor(palette.edge);
++  edge_color.fA = edge_opacity;
++  stroke.setColor(edge_color);
++  canvas->sk_canvas()->drawRRect(middle, stroke);
++}
++
++}  // namespace zentrix
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_paint.h b/chrome/browser/ui/views/zentrix/zentrix_paint.h
+new file mode 100644
+index 0000000..8fc3921
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_paint.h
+@@ -0,0 +1,28 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_PAINT_H_
++#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_PAINT_H_
++
++#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
++#include "ui/gfx/geometry/rect_f.h"
++
++namespace gfx {
++class Canvas;
++}
++
++namespace zentrix {
++
++// Paints a pill (a ring when it is square) filled with the background color,
++// with a glowing edge. `edge_opacity` fades the edge and the glow.
++void PaintRing(gfx::Canvas* canvas,
++               const gfx::RectF& bounds,
++               float edge,
++               float glow,
++               float edge_opacity,
++               const Palette& palette);
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_PAINT_H_
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_spring.h b/chrome/browser/ui/views/zentrix/zentrix_spring.h
+new file mode 100644
+index 0000000..f06ddbd
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_spring.h
+@@ -0,0 +1,47 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SPRING_H_
++#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SPRING_H_
++
++#include <cmath>
++
++namespace zentrix {
++
++// A value that is pulled to its target like a weight on a spring.
++struct Spring {
++  float value = 0;
++  float target = 0;
++  float stiffness = 300;
++  // 1 stops without passing the target, less than 1 overshoots a little.
++  float damping_ratio = 1;
++  float speed = 0;
++
++  void Snap() {
++    value = target;
++    speed = 0;
++  }
++
++  // Returns true while the value is still moving. `precision` is the distance
++  // that counts as having arrived.
++  bool Step(float seconds, float precision = .05f) {
++    const float damping = 2 * damping_ratio * std::sqrt(stiffness);
++    const int steps = std::ceil(seconds / .004f);
++    for (int i = 0; i < steps; ++i) {
++      const float dt = seconds / steps;
++      speed += ((target - value) * stiffness - speed * damping) * dt;
++      value += speed * dt;
++    }
++    if (std::abs(target - value) < precision &&
++        std::abs(speed) < precision * 20) {
++      Snap();
++      return false;
++    }
++    return true;
++  }
++};
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SPRING_H_
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_style.h b/chrome/browser/ui/views/zentrix/zentrix_style.h
+new file mode 100644
+index 0000000..720e23b
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_style.h
+@@ -0,0 +1,57 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_STYLE_H_
++#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_STYLE_H_
++
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/gfx/color_utils.h"
++
++// Sizes and colors shared by the parts of the Zentrix interface.
++namespace zentrix {
++
++// Center of the folded ring, relative to the window's top leading corner.
++inline constexpr float kRingCenterX = 26.f;
++inline constexpr float kRingCenterY = 22.f;
++inline constexpr float kRingSize = 18.f;
++inline constexpr float kRingEdge = 2.2f;
++inline constexpr float kRingGlow = 9.f;
++// Free space around the folded ring that still reacts to the mouse.
++inline constexpr float kRingHitOutset = 11.f;
++
++// The ring unfolded into the address line.
++inline constexpr int kLineX = 8;
++inline constexpr int kLineY = 3;
++inline constexpr int kLineHeight = 38;
++inline constexpr int kLineMaxWidth = 720;
++// Room for the window's own buttons at the other end of the strip.
++inline constexpr int kLineTrailingSpace = 140;
++inline constexpr float kLineEdge = 2.f;
++inline constexpr float kLineGlow = 13.f;
++
++// Where the tab strip starts, so that the first tab clears the ring.
++inline constexpr int kTabStripLeadingSpace = 38;
++
++struct Palette {
++  SkColor background;
++  SkColor edge;
++  SkColor glow;
++  SkColor text;
++  SkColor scrim;
++};
++
++// `frame` is the color of the window frame, black or white.
++inline Palette GetPalette(SkColor frame) {
++  if (color_utils::IsDark(frame)) {
++    return {SK_ColorBLACK, SK_ColorWHITE, SkColorSetRGB(0xB0, 0xC4, 0xDE),
++            SkColorSetRGB(0xC9, 0xCF, 0xD7), SkColorSetARGB(0x80, 0, 0, 0)};
++  }
++  return {SK_ColorWHITE, SkColorSetRGB(0x14, 0x17, 0x1C),
++          SkColorSetRGB(0x75, 0x96, 0xCC), SkColorSetRGB(0x3F, 0x45, 0x4E),
++          SkColorSetARGB(0x47, 0x14, 0x18, 0x20)};
++}
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_STYLE_H_
