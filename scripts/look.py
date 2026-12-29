@@ -230,16 +230,14 @@ def main():
     pyautogui.write('chrome://discards', interval=.02)
     key('enter')
     time.sleep(3)
-    for row in range(2, 5):
-        key('ctrl', 'f')
-        pyautogui.write('[Proactive', interval=.02)
-        time.sleep(1)
-        for _ in range(row - 1):
-            key('enter')
-        key('esc')
-        time.sleep(.3)
-        key('enter')
-        time.sleep(1.5)
+    # Finding the link scrolls the wide table to it.
+    key('ctrl', 'f')
+    pyautogui.write('[Proactive', interval=.02)
+    time.sleep(1)
+    key('esc')
+    for row in range(1, 4):
+        pyautogui.click(971, 215 + 75 * row)
+        time.sleep(2)
     shot('25-sleeping-tabs', 2)
     key('ctrl', '2')
     shot('25a-tab-awake', 2)
