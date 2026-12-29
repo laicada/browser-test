@@ -1,17 +1,20 @@
 """Uses the built browser like a person would and saves pictures of its window."""
 
+import base64
 import ctypes
+import io
 import subprocess
 import sys
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 
 import pyautogui  # noqa: E402
-from PIL import ImageGrab  # noqa: E402
+from PIL import Image, ImageGrab  # noqa: E402
 
 pyautogui.FAILSAFE = False
 CHROME, FOLDER = Path(sys.argv[1]), Path(sys.argv[2])
@@ -62,6 +65,21 @@ def burst(name, action, count=9):
     for moment, frame in frames:
         frame.crop((0, 0, 1100, 460)).save(FOLDER / f'{name}-{moment * 1000:04.0f}ms.png')
     print(name, flush=True)
+
+
+def print_pictures():
+    """Puts small copies into the log, for those who can read only that."""
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, 'w') as archive:
+        for path in sorted(FOLDER.glob('*.png')):
+            picture = io.BytesIO()
+            Image.open(path).convert('RGB').save(picture, 'WEBP', quality=70)
+            archive.writestr(f'{path.stem}.webp', picture.getvalue())
+    text = base64.b64encode(packed.getvalue()).decode()
+    print('PICTURES BEGIN')
+    for start in range(0, len(text), 4000):
+        print(text[start:start + 4000])
+    print('PICTURES END', flush=True)
 
 
 def main():
@@ -151,4 +169,7 @@ def main():
         raise SystemExit('The browser crashed')
 
 
-main()
+try:
+    main()
+finally:
+    print_pictures()
