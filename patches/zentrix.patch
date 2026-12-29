@@ -11,6 +11,25 @@ index 8755288..cb93d72 100644
        <div class="flex cr-padded-text" aria-hidden="true">
          $i18n{tabStripPosition}
        </div>
+diff --git a/chrome/browser/search/search.cc b/chrome/browser/search/search.cc
+index 96dee8b..8e076cb 100644
+--- a/chrome/browser/search/search.cc
++++ b/chrome/browser/search/search.cc
+@@ -194,10 +194,10 @@ struct NewTabURLDetails {
+       }
+     }
+ #else
+-    const GURL local_url(default_is_google
+-                             ? chrome::ChromeUINewTabPageURLAsGURL()
+-                             : GURL(chrome::kChromeUINewTabPageThirdPartyURL));
+-    if (default_is_google) {
++    // The ring covers the page of a new tab, so the lightest one is enough. It
++    // doesn't ask Google or another search engine for anything.
++    const GURL local_url(chrome::kChromeUINewTabPageThirdPartyURL);
++    if (default_is_google || profile) {
+       return NewTabURLDetails(local_url, NEW_TAB_URL_VALID);
+     }
+ #endif
 diff --git a/chrome/browser/themes/theme_service.cc b/chrome/browser/themes/theme_service.cc
 index 02a4703..6faf70e 100644
 --- a/chrome/browser/themes/theme_service.cc
@@ -24,6 +43,30 @@ index 02a4703..6faf70e 100644
    registry->RegisterIntegerPref(prefs::kUserColor, SK_ColorTRANSPARENT);
    registry->RegisterIntegerPref(
        prefs::kBrowserColorVariant,
+diff --git a/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc b/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
+index 8ac4f45..d80d24c 100644
+--- a/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
++++ b/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
+@@ -20,6 +20,7 @@
+ #include "chrome/browser/ui/sad_tab.h"
+ #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+ #include "chrome/common/pref_names.h"
+@@ -289,6 +290,11 @@ bool BookmarkBarController::ShouldShowBookmarkBar() const {
+     }
+   }
+ 
++  // The new tab shows the first bookmarks under the ring instead.
++  if (zentrix::UsesRing(base::to_address(browser_))) {
++    return false;
++  }
++
+   std::vector<tabs::TabInterface*> tabs = tab_strip_model_->GetForegroundTabs();
+   if (tabs.empty()) {
+     return false;
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
 index d9c2776..b59db73 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
@@ -46,6 +89,26 @@ index d9c2776..b59db73 100644
  #if BUILDFLAG(IS_CHROMEOS)
    command_updater_->UpdateCommandEnabled(IDC_TOGGLE_MULTITASK_MENU, true);
    command_updater_->UpdateCommandEnabled(IDC_MINIMIZE_WINDOW, true);
+diff --git a/chrome/browser/ui/browser_ui_prefs.cc b/chrome/browser/ui/browser_ui_prefs.cc
+index 4d00217..e4cdbcf 100644
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -14,6 +14,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/upgrade_detector/upgrade_detector.h"
+ #include "chrome/common/buildflags.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/policy/core/common/policy_pref_names.h"
+ #include "components/pref_registry/pref_registry_syncable.h"
+@@ -234,6 +235,7 @@ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+   registry->RegisterListPref(prefs::kHttpAllowlist);
+   registry->RegisterBooleanPref(prefs::kHttpsUpgradesEnabled, true);
++  registry->RegisterBooleanPref(zentrix::kMenuHintSeenPref, false);
+ 
+   registry->RegisterDictionaryPref(prefs::kHttpsUpgradeFallbacks);
+   registry->RegisterDictionaryPref(prefs::kHttpsUpgradeNavigations);
 diff --git a/chrome/browser/ui/color/BUILD.gn b/chrome/browser/ui/color/BUILD.gn
 index 9899d84..03eb1e7 100644
 --- a/chrome/browser/ui/color/BUILD.gn
@@ -83,10 +146,10 @@ index 721cb58..1b2f78b 100644
    }
 diff --git a/chrome/browser/ui/color/zentrix_color_mixer.cc b/chrome/browser/ui/color/zentrix_color_mixer.cc
 new file mode 100644
-index 0000000..f4d4338
+index 0000000..675fe9a
 --- /dev/null
 +++ b/chrome/browser/ui/color/zentrix_color_mixer.cc
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,92 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -143,6 +206,7 @@ index 0000000..f4d4338
 +           kColorLocationBarBackgroundHovered,
 +           kColorOmniboxResultsBackground,
 +           kColorBookmarkBarBackground,
++           kColorNewTabPageBackground,
 +           kColorInfoBarBackground,
 +           kColorInfoBarContentAreaSeparator}) {
 +    mixer[id] = {background};
@@ -493,15 +557,17 @@ index de96cb2..9fecc0d 100644
            NtpCustomBackgroundServiceFactory::GetForProfile(
                browser->GetProfile()),
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index c5d86ed..9728ff3 100644
+index c5d86ed..064c286 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -756,7 +756,18 @@ source_set("browser_view_header") {
+@@ -756,7 +756,20 @@ source_set("browser_view_header") {
  }
  
  source_set("browser_view") {
 -  sources = [ "browser_view.cc" ]
 +  sources = [
++    "../zentrix/zentrix_favorites.cc",
++    "../zentrix/zentrix_favorites.h",
 +    "../zentrix/zentrix_features.h",
 +    "../zentrix/zentrix_menu.cc",
 +    "../zentrix/zentrix_menu.h",
@@ -517,7 +583,7 @@ index c5d86ed..9728ff3 100644
    deps = [
      ":app_menu_button",
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 27d2638..02f14e8 100644
+index 27d2638..81f39b5 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -209,6 +209,8 @@
@@ -550,7 +616,17 @@ index 27d2638..02f14e8 100644
    toolbar_ = nullptr;
    top_container_separator_ = nullptr;
    find_bar_host_view_ = nullptr;
-@@ -2248,6 +2257,9 @@ void BrowserView::UpdateReloadStopState(bool is_loading, bool force) {
+@@ -2238,6 +2247,9 @@ void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
+   LocationBar* location_bar = GetLocationBar();
+   location_bar->FocusLocation(is_user_initiated,
+                               /*clear_focus_if_failed=*/true);
++  if (zentrix_overlay_ && is_user_initiated) {
++    zentrix_overlay_->OpenLine();
++  }
+ }
+ 
+ void BrowserView::UpdateReloadStopState(bool is_loading, bool force) {
+@@ -2248,6 +2260,9 @@ void BrowserView::UpdateReloadStopState(bool is_loading, bool force) {
    if (reload_button) {
      reload_button->ChangeMode(mode, force);
    }
@@ -560,7 +636,17 @@ index 27d2638..02f14e8 100644
  }
  
  void BrowserView::UpdateToolbar(content::WebContents* contents) {
-@@ -3469,6 +3481,9 @@ void BrowserView::OnTabStripModelChanged(
+@@ -2255,6 +2270,9 @@ void BrowserView::UpdateToolbar(content::WebContents* contents) {
+   if (toolbar_) {
+     toolbar_->Update(contents);
+   }
++  if (zentrix_overlay_) {
++    zentrix_overlay_->OnPageChanged();
++  }
+   if (GetIsFloatingType() && browser_widget_) {
+     browser_widget_->UpdateWindowIcon();
+   }
+@@ -3469,6 +3487,9 @@ void BrowserView::OnTabStripModelChanged(
    // possible change.
    if (selection.active_tab_changed()) {
      toolbar_->InvalidateLayout();
@@ -570,7 +656,7 @@ index 27d2638..02f14e8 100644
  
      // Update the accessible URL when the selected tab changes. This ensures
      // that the accessibility document URL is updated for both keyboard and
-@@ -4596,6 +4611,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+@@ -4596,6 +4617,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
    views::View::ConvertPointToTarget(parent(), this,
                                      &point_in_browser_view_coords);
  
@@ -584,7 +670,7 @@ index 27d2638..02f14e8 100644
    // Check if the point is in the web_app_frame_toolbar_. Because this toolbar
    // can entirely be within the window controls overlay area, this check needs
    // to be done before the window controls overlay area check below.
-@@ -4740,9 +4762,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+@@ -4740,9 +4768,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
    // caller will hit-test the window controls before finally falling back to
    // HTCAPTION.
    gfx::Rect tabstrip_background_bounds = bounds();
@@ -601,7 +687,7 @@ index 27d2638..02f14e8 100644
    if (tabstrip_background_bounds.Contains(point)) {
      return HTNOWHERE;
    }
-@@ -4910,6 +4936,11 @@ void BrowserView::AddedToWidget() {
+@@ -4910,6 +4942,11 @@ void BrowserView::AddedToWidget() {
  
    views::ClientView::AddedToWidget();
  
@@ -613,7 +699,7 @@ index 27d2638..02f14e8 100644
  #if BUILDFLAG(IS_WIN)
    // Register for screen capture exclusion updates. This is specific to
    // Document PiP windows, which are fully-fledged BrowserViews.
-@@ -5029,6 +5060,7 @@ void BrowserView::AddedToWidget() {
+@@ -5029,6 +5066,7 @@ void BrowserView::AddedToWidget() {
    layout_views.vertical_tab_strip_top_corner = vertical_tab_strip_top_corner_;
    layout_views.organizer_tray = organizer_tray_;
    layout_views.toolbar = toolbar_;
@@ -621,7 +707,7 @@ index 27d2638..02f14e8 100644
    layout_views.infobar_container = infobar_container_;
    layout_views.multi_contents_view = multi_contents_view_;
    layout_views.side_panel = side_panel_;
-@@ -5403,6 +5435,13 @@ void BrowserView::UpdateFastResizeForContentViews(bool fast_resize) {
+@@ -5403,6 +5441,13 @@ void BrowserView::UpdateFastResizeForContentViews(bool fast_resize) {
  }
  
  int BrowserView::GetClientAreaTop() {
@@ -635,7 +721,7 @@ index 27d2638..02f14e8 100644
    views::View* top_view = toolbar_;
  
    // Get the top of the top view in browser view coordinates.
-@@ -6083,6 +6122,9 @@ void BrowserView::OnWillChangeFocus(View* focused_before, View* focused_now) {
+@@ -6083,6 +6128,9 @@ void BrowserView::OnWillChangeFocus(View* focused_before, View* focused_now) {
    UpdateAccessibleNameForRootView();
  }
  void BrowserView::OnDidChangeFocus(View* focused_before, View* focused_now) {
@@ -1032,12 +1118,339 @@ index 6c8c3d3..da2a4fe 100644
    gfx::Rect bounds = views::View::ConvertRectFromScreen(
        GetWidget()->GetRootView(), location_bar_->BoundsInScreen());
    return gfx::Rect(bounds.x(), bounds.bottom(), bounds.width(),
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_favorites.cc b/chrome/browser/ui/views/zentrix/zentrix_favorites.cc
+new file mode 100644
+index 0000000..47ce81a
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_favorites.cc
+@@ -0,0 +1,249 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/zentrix/zentrix_favorites.h"
++
++#include <algorithm>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/single_thread_task_runner.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
++#include "components/bookmarks/browser/bookmark_node.h"
++#include "third_party/skia/include/core/SkPathBuilder.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/window_open_disposition_utils.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
++#include "ui/compositor/layer.h"
++#include "ui/events/event_constants.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/font_list.h"
++#include "ui/gfx/geometry/skia_conversions.h"
++#include "ui/gfx/image/image.h"
++#include "ui/gfx/image/image_skia.h"
++#include "ui/gfx/text_elider.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/button/button.h"
++
++namespace zentrix {
++
++namespace {
++
++constexpr size_t kMaxItems = 7;
++constexpr int kItemWidth = 84;
++constexpr int kItemHeight = 72;
++constexpr int kItemGap = 4;
++constexpr int kPadding = 12;
++constexpr int kIconSize = 24;
++constexpr int kIconTop = 12;
++constexpr int kLabelTop = 44;
++constexpr int kLabelHeight = 20;
++constexpr float kCornerRadius = 14;
++constexpr float kPanelRadius = 22;
++
++class FavoriteView : public views::Button {
++  METADATA_HEADER(FavoriteView, views::Button)
++
++ public:
++  FavoriteView(std::u16string title,
++               const gfx::Image& icon,
++               PressedCallback pressed)
++      : views::Button(std::move(pressed)),
++        title_(std::move(title)),
++        icon_(icon.AsImageSkia()) {
++    GetViewAccessibility().SetName(title_);
++    SetTooltipText(title_);
++    SetFocusBehavior(FocusBehavior::ALWAYS);
++    SetTriggerableEventFlags(ui::EF_LEFT_MOUSE_BUTTON |
++                             ui::EF_MIDDLE_MOUSE_BUTTON);
++  }
++
++  // views::Button:
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const Palette palette =
++        GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
++    const bool lit = GetState() == STATE_HOVERED ||
++                     GetState() == STATE_PRESSED || HasFocus();
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    if (lit) {
++      flags.setColor(SkColorSetA(palette.text, 0x22));
++      canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kCornerRadius, flags);
++    }
++    const int left = (width() - kIconSize) / 2;
++    if (icon_.isNull()) {
++      // No picture has been saved for the site: its first letter in a circle.
++      flags.setColor(SkColorSetA(palette.text, 0x33));
++      canvas->DrawCircle(
++          gfx::PointF(width() / 2.f, kIconTop + kIconSize / 2.f),
++          kIconSize / 2.f, flags);
++      canvas->DrawStringRectWithFlags(
++          title_.substr(0, 1), gfx::FontList(), palette.edge,
++          gfx::Rect(left, kIconTop, kIconSize, kIconSize),
++          gfx::Canvas::TEXT_ALIGN_CENTER);
++    } else {
++      canvas->DrawImageInt(icon_, 0, 0, icon_.width(), icon_.height(), left,
++                           kIconTop, kIconSize, kIconSize, /*filter=*/true);
++    }
++    const gfx::FontList fonts;
++    canvas->DrawStringRectWithFlags(
++        gfx::ElideText(title_, fonts, width() - 8, gfx::ELIDE_TAIL), fonts,
++        lit ? palette.edge : palette.text,
++        gfx::Rect(4, kLabelTop, width() - 8, kLabelHeight),
++        gfx::Canvas::TEXT_ALIGN_CENTER);
++  }
++
++  void OnFocus() override {
++    views::Button::OnFocus();
++    SchedulePaint();
++  }
++
++  void OnBlur() override {
++    views::Button::OnBlur();
++    SchedulePaint();
++  }
++
++ private:
++  const std::u16string title_;
++  const gfx::ImageSkia icon_;
++};
++
++BEGIN_METADATA(FavoriteView)
++END_METADATA
++
++void CollectUrls(const bookmarks::BookmarkNode* folder,
++                 std::vector<const bookmarks::BookmarkNode*>& found) {
++  if (!folder) {
++    return;
++  }
++  for (const auto& node : folder->children()) {
++    if (found.size() == kMaxItems) {
++      return;
++    }
++    if (node->is_url()) {
++      found.push_back(node.get());
++    }
++  }
++}
++
++}  // namespace
++
++FavoritesView::FavoritesView(bookmarks::BookmarkModel* model,
++                             OpenCallback open)
++    : model_(model), open_(std::move(open)) {
++  SetPaintToLayer();
++  layer()->SetFillsBoundsOpaquely(false);
++  if (model_) {
++    observation_.Observe(model_.get());
++    Rebuild();
++  }
++}
++
++FavoritesView::~FavoritesView() = default;
++
++void FavoritesView::SetCentered(bool centered) {
++  if (centered_ == centered) {
++    return;
++  }
++  centered_ = centered;
++  InvalidateLayout();
++  SchedulePaint();
++}
++
++void FavoritesView::Layout(PassKey) {
++  const int count = children().size();
++  const int fits = std::max(
++      0, (width() - 2 * kPadding + kItemGap) / (kItemWidth + kItemGap));
++  const int shown = std::min(count, fits);
++  const int row = shown * (kItemWidth + kItemGap) - kItemGap;
++  int x = centered_ ? (width() - row) / 2 : kPadding;
++  for (int i = 0; i < count; ++i) {
++    children()[i]->SetVisible(i < shown);
++    children()[i]->SetBounds(x, kPadding, kItemWidth, kItemHeight);
++    x += kItemWidth + kItemGap;
++  }
++}
++
++void FavoritesView::OnPaint(gfx::Canvas* canvas) {
++  if (centered_) {
++    return;
++  }
++  const Palette palette =
++      GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setColor(palette.background);
++  // Only the corner that hangs over the page is round.
++  SkRRect panel;
++  const SkVector radii[4] = {
++      {0, 0}, {0, 0}, {kPanelRadius, kPanelRadius}, {0, 0}};
++  panel.setRectRadii(gfx::RectToSkRect(GetLocalBounds()), radii);
++  canvas->sk_canvas()->drawRRect(panel, flags);
++}
++
++void FavoritesView::BookmarkModelChanged() {
++  PostRebuild();
++}
++
++void FavoritesView::BookmarkNodeFaviconChanged(
++    const bookmarks::BookmarkNode* node) {
++  // The icons are loaded when they are first asked for, and arrive here.
++  PostRebuild();
++}
++
++void FavoritesView::PostRebuild() {
++  if (rebuild_posted_) {
++    return;
++  }
++  rebuild_posted_ = true;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&FavoritesView::Rebuild, weak_factory_.GetWeakPtr()));
++}
++
++void FavoritesView::BookmarkModelBeingDeleted() {
++  observation_.Reset();
++  model_ = nullptr;
++  RemoveAllChildViews();
++}
++
++void FavoritesView::Rebuild() {
++  rebuild_posted_ = false;
++  if (!model_ || !model_->loaded()) {
++    return;
++  }
++  RemoveAllChildViews();
++  std::vector<const bookmarks::BookmarkNode*> nodes;
++  CollectUrls(model_->account_bookmark_bar_node(), nodes);
++  CollectUrls(model_->bookmark_bar_node(), nodes);
++  CollectUrls(model_->account_other_node(), nodes);
++  CollectUrls(model_->other_node(), nodes);
++  for (const bookmarks::BookmarkNode* node : nodes) {
++    std::u16string title = node->GetTitle();
++    if (title.empty()) {
++      title = base::UTF8ToUTF16(node->url().host());
++    }
++    AddChildView(std::make_unique<FavoriteView>(
++        std::move(title), model_->GetFavicon(node),
++        base::BindRepeating(
++            [](const OpenCallback& open, const GURL& url,
++               const ui::Event& event) {
++              open.Run(url, ui::DispositionFromEventFlags(event.flags()));
++            },
++            open_, node->url())));
++  }
++  InvalidateLayout();
++  SchedulePaint();
++}
++
++BEGIN_METADATA(FavoritesView)
++END_METADATA
++
++}  // namespace zentrix
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_favorites.h b/chrome/browser/ui/views/zentrix/zentrix_favorites.h
+new file mode 100644
+index 0000000..cbdde57
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_favorites.h
+@@ -0,0 +1,66 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_FAVORITES_H_
++#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_FAVORITES_H_
++
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "components/bookmarks/browser/base_bookmark_model_observer.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/mojom/window_open_disposition.mojom-shared.h"
++#include "ui/views/view.h"
++#include "url/gurl.h"
++
++namespace zentrix {
++
++// The first bookmarks as a row of icons under the unfolded line.
++class FavoritesView : public views::View,
++                      public bookmarks::BaseBookmarkModelObserver {
++  METADATA_HEADER(FavoritesView, views::View)
++
++ public:
++  using OpenCallback =
++      base::RepeatingCallback<void(const GURL&, ui::mojom::WindowOpenDisposition)>;
++
++  FavoritesView(bookmarks::BookmarkModel* model, OpenCallback open);
++  FavoritesView(const FavoritesView&) = delete;
++  FavoritesView& operator=(const FavoritesView&) = delete;
++  ~FavoritesView() override;
++
++  bool IsEmpty() const { return children().empty(); }
++  // `centered` is for the new tab, where nothing is painted behind the row.
++  void SetCentered(bool centered);
++
++  // views::View:
++  void Layout(PassKey) override;
++  void OnPaint(gfx::Canvas* canvas) override;
++
++  // bookmarks::BaseBookmarkModelObserver:
++  void BookmarkModelChanged() override;
++  void BookmarkModelBeingDeleted() override;
++  void BookmarkNodeFaviconChanged(const bookmarks::BookmarkNode* node) override;
++
++  static constexpr int kHeight = 96;
++
++ private:
++  void Rebuild();
++  void PostRebuild();
++
++  raw_ptr<bookmarks::BookmarkModel> model_;
++  const OpenCallback open_;
++  bool centered_ = false;
++  bool rebuild_posted_ = false;
++  base::ScopedObservation<bookmarks::BookmarkModel,
++                          bookmarks::BookmarkModelObserver>
++      observation_{this};
++  base::WeakPtrFactory<FavoritesView> weak_factory_{this};
++};
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_FAVORITES_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_features.h b/chrome/browser/ui/views/zentrix/zentrix_features.h
 new file mode 100644
-index 0000000..2065381
+index 0000000..ddb8039
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_features.h
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,23 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1048,6 +1461,9 @@ index 0000000..2065381
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +
 +namespace zentrix {
++
++// The person has found the menu, so the new tab doesn't explain it any more.
++inline constexpr char kMenuHintSeenPref[] = "zentrix.menu_hint_seen";
 +
 +// Whether windows of `browser` have the ring instead of the toolbar. Popups,
 +// web apps and developer tools keep the usual compact address bar.
@@ -1060,10 +1476,10 @@ index 0000000..2065381
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_FEATURES_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.cc b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
 new file mode 100644
-index 0000000..a6f61dd
+index 0000000..3133f44
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
-@@ -0,0 +1,481 @@
+@@ -0,0 +1,525 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1100,7 +1516,10 @@ index 0000000..a6f61dd
 +#include "ui/gfx/font_list.h"
 +#include "ui/gfx/geometry/cubic_bezier.h"
 +#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/rect_conversions.h"
++#include "ui/gfx/geometry/rect_f.h"
 +#include "ui/gfx/geometry/transform.h"
++#include "ui/gfx/geometry/vector2d_f.h"
 +#include "ui/gfx/scoped_canvas.h"
 +#include "ui/gfx/text_utils.h"
 +#include "ui/views/accessibility/view_accessibility.h"
@@ -1116,15 +1535,14 @@ index 0000000..a6f61dd
 +
 +namespace {
 +
-+constexpr float kDiscRadius = 334.f;
 +constexpr float kDiscEdge = 2.f;
 +constexpr float kDiscGlow = 26.f;
 +constexpr int kDiscMargin = 46;
-+// Distance from the ring to the middle of each item's circle.
-+constexpr float kItemDistance = 216.f;
 +constexpr int kItemSize = 44;
 +constexpr int kItemLabelGap = 10;
 +constexpr int kItemEndPadding = 12;
++constexpr int kLabelBelowGap = 6;
++constexpr int kLabelBelowHeight = 20;
 +
 +constexpr base::TimeDelta kOpenTime = base::Milliseconds(620);
 +constexpr base::TimeDelta kCloseTime = base::Milliseconds(220);
@@ -1137,21 +1555,19 @@ index 0000000..a6f61dd
 +  const char16_t* english;
 +  // Drawn with a stroke in a square with a side of 18.
 +  const char* icon;
-+  float angle;
 +};
 +
 +constexpr auto kItems = std::to_array<ItemInfo>({
 +    {IDC_SHOW_HISTORY, u"История", u"History",
-+     "M2.5 9a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0M9 5v4l3 2", 3.f},
++     "M2.5 9a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0M9 5v4l3 2"},
 +    {IDC_SHOW_DOWNLOADS, u"Загрузки", u"Downloads",
-+     "M9 2.5v9M5.5 8.2L9 11.7l3.5-3.5M3 15h12", 28.f},
++     "M9 2.5v9M5.5 8.2L9 11.7l3.5-3.5M3 15h12"},
 +    {IDC_SHOW_BOOKMARK_MANAGER, u"Закладки", u"Bookmarks",
-+     "M5 2.5h8v13l-4-3.2-4 3.2z", 53.f},
++     "M5 2.5h8v13l-4-3.2-4 3.2z"},
 +    {IDC_OPTIONS, u"Настройки", u"Settings",
 +     "M2.5 5.5h6M12.5 5.5h3M2.5 12.5h3M9.5 12.5h6"
 +     "M8.5 5.5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"
-+     "M5.5 12.5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
-+     84.f},
++     "M5.5 12.5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"},
 +});
 +
 +bool IsRussian() {
@@ -1173,9 +1589,13 @@ index 0000000..a6f61dd
 +  METADATA_HEADER(ItemView, views::Button)
 +
 + public:
-+  ItemView(const ItemInfo& info, const Palette& palette, PressedCallback pressed)
++  ItemView(const ItemInfo& info,
++           const Palette& palette,
++           bool label_below,
++           PressedCallback pressed)
 +      : views::Button(std::move(pressed)),
 +        palette_(palette),
++        label_below_(label_below),
 +        label_(IsRussian() ? info.russian : info.english),
 +        fonts_(gfx::FontList().DeriveWithSizeDelta(2)),
 +        icon_(SkParsePath::FromSVGString(info.icon).value_or(SkPath())) {
@@ -1189,7 +1609,23 @@ index 0000000..a6f61dd
 +    label_width_ = gfx::GetStringWidth(label_, fonts_);
 +  }
 +
-+  int GetWantedWidth() const {
++  gfx::Size GetWantedSize() const {
++    const int height = kItemSize + 2 * kPadding;
++    if (label_below_) {
++      return gfx::Size(std::max(kItemSize, label_width_ + 4) + 2 * kPadding,
++                       height + kLabelBelowGap + kLabelBelowHeight - kPadding / 2);
++    }
++    return gfx::Size(GetSideWidth(), height);
++  }
++
++  // Middle of the circle inside the view.
++  gfx::Point GetCircleCenter() const {
++    return gfx::Point(label_below_ ? GetWantedSize().width() / 2
++                                   : kPadding + kItemSize / 2,
++                      kPadding + kItemSize / 2);
++  }
++
++  int GetSideWidth() const {
 +    return kItemSize + kItemLabelGap + label_width_ + kItemEndPadding +
 +           2 * kPadding;
 +  }
@@ -1201,12 +1637,13 @@ index 0000000..a6f61dd
 +  void PaintButtonContents(gfx::Canvas* canvas) override {
 +    const bool lit = GetState() == STATE_HOVERED ||
 +                     GetState() == STATE_PRESSED || HasFocus();
-+    const gfx::RectF circle(kPadding, kPadding, kItemSize, kItemSize);
++    const int left = GetCircleCenter().x() - kItemSize / 2;
++    const gfx::RectF circle(left, kPadding, kItemSize, kItemSize);
 +    PaintRing(canvas, circle, 1.6f, lit ? 18.f : 0.01f, 1.f, palette_);
 +
 +    {
 +      gfx::ScopedCanvas scoped(canvas);
-+      canvas->Translate(gfx::Vector2d(kPadding + (kItemSize - 18) / 2,
++      canvas->Translate(gfx::Vector2d(left + (kItemSize - 18) / 2,
 +                                      kPadding + (kItemSize - 18) / 2));
 +      cc::PaintFlags flags;
 +      flags.setAntiAlias(true);
@@ -1217,8 +1654,17 @@ index 0000000..a6f61dd
 +      flags.setColor(lit ? palette_.edge : palette_.text);
 +      canvas->DrawPath(icon_, flags);
 +    }
++    const SkColor color = lit ? palette_.edge : palette_.text;
++    if (label_below_) {
++      canvas->DrawStringRectWithFlags(
++          label_, fonts_, color,
++          gfx::Rect(0, kPadding + kItemSize + kLabelBelowGap, width(),
++                    kLabelBelowHeight),
++          gfx::Canvas::TEXT_ALIGN_CENTER);
++      return;
++    }
 +    canvas->DrawStringRect(
-+        label_, fonts_, lit ? palette_.edge : palette_.text,
++        label_, fonts_, color,
 +        gfx::Rect(kPadding + kItemSize + kItemLabelGap, kPadding,
 +                  label_width_ + kItemEndPadding, kItemSize));
 +  }
@@ -1239,6 +1685,7 @@ index 0000000..a6f61dd
 +
 + private:
 +  const Palette palette_;
++  const bool label_below_;
 +  const std::u16string label_;
 +  const gfx::FontList fonts_;
 +  const SkPath icon_;
@@ -1256,10 +1703,12 @@ index 0000000..a6f61dd
 +
 + public:
 +  ContentsView(const Palette& palette,
++               const MenuShape& shape,
 +               base::RepeatingCallback<void(int)> choose,
 +               base::RepeatingClosure dismiss)
 +      : views::AnimationDelegateViews(this),
 +        palette_(palette),
++        shape_(shape),
 +        dismiss_(std::move(dismiss)),
 +        animation_(kOpenTime, gfx::LinearAnimation::kDefaultFrameRate, this) {
 +    GetViewAccessibility().SetRole(ax::mojom::Role::kMenu);
@@ -1267,7 +1716,7 @@ index 0000000..a6f61dd
 +                                               : u"Zentrix menu");
 +    for (const ItemInfo& info : kItems) {
 +      items_.push_back(AddChildView(std::make_unique<ItemView>(
-+          info, palette, base::BindRepeating(choose, info.command_id))));
++          info, palette, shape.labels_below, base::BindRepeating(choose, info.command_id))));
 +    }
 +  }
 +
@@ -1299,12 +1748,12 @@ index 0000000..a6f61dd
 +  // views::View:
 +  void Layout(PassKey) override {
 +    for (size_t i = 0; i < items_.size(); ++i) {
-+      const float angle = kItems[i].angle * std::numbers::pi_v<float> / 180;
-+      const int side = kItemSize + 2 * ItemView::kPadding;
-+      items_[i]->SetBounds(
-+          std::round(kRingCenterX + std::cos(angle) * kItemDistance - side / 2),
-+          std::round(kRingCenterY + std::sin(angle) * kItemDistance - side / 2),
-+          items_[i]->GetWantedWidth(), side);
++      const gfx::Vector2dF way = GetWay(i);
++      const gfx::Point middle = items_[i]->GetCircleCenter();
++      items_[i]->SetBoundsRect(gfx::Rect(
++          gfx::Point(std::round(shape_.center.x() + way.x()) - middle.x(),
++                     std::round(shape_.center.y() + way.y()) - middle.y()),
++          items_[i]->GetWantedSize()));
 +    }
 +    ApplyFrame();
 +  }
@@ -1323,27 +1772,29 @@ index 0000000..a6f61dd
 +    }
 +    if (opacity > 0) {
 +      Palette disc = palette_;
-+      const float radius = kDiscRadius * scale;
++      const float radius = shape_.disc_radius * scale;
 +      canvas->SaveLayerAlpha(opacity * 255);
 +      PaintRing(canvas,
-+                gfx::RectF(kRingCenterX - radius, kRingCenterY - radius,
++                gfx::RectF(shape_.center.x() - radius, shape_.center.y() - radius,
 +                           2 * radius, 2 * radius),
 +                kDiscEdge, kDiscGlow, 1.f, disc);
 +      canvas->Restore();
 +    }
 +    // The ring itself stays in sight, on top of the disc.
 +    PaintRing(canvas,
-+              gfx::RectF(kRingCenterX - kRingSize / 2,
-+                         kRingCenterY - kRingSize / 2, kRingSize, kRingSize),
-+              kRingEdge, kRingGlow, 1.f, palette_);
++              gfx::RectF(shape_.center.x() - shape_.ring_size / 2,
++                         shape_.center.y() - shape_.ring_size / 2,
++                         shape_.ring_size, shape_.ring_size),
++              shape_.ring_edge, shape_.ring_glow, 1.f, palette_);
 +  }
 +
 +  bool OnMousePressed(const ui::MouseEvent& event) override {
-+    const float dx = event.x() - kRingCenterX;
-+    const float dy = event.y() - kRingCenterY;
++    const float dx = event.x() - shape_.center.x();
++    const float dy = event.y() - shape_.center.y();
 +    const float distance = std::sqrt(dx * dx + dy * dy);
 +    // On the ring, outside of the disc, or with the other button.
-+    if (distance < kRingSize / 2 + kRingHitOutset || distance > kDiscRadius ||
++    if (distance < shape_.ring_size / 2 + kRingHitOutset ||
++        distance > shape_.disc_radius ||
 +        event.IsRightMouseButton()) {
 +      dismiss_.Run();
 +    }
@@ -1396,6 +1847,12 @@ index 0000000..a6f61dd
 +  }
 +
 + private:
++  gfx::Vector2dF GetWay(size_t item) const {
++    const float angle = shape_.angles[item] * std::numbers::pi_v<float> / 180;
++    return gfx::Vector2dF(std::cos(angle) * shape_.item_distance,
++                          std::sin(angle) * shape_.item_distance);
++  }
++
 +  bool HandleKey(const ui::KeyEvent& event) {
 +    return AcceleratorPressed(ui::Accelerator(event));
 +  }
@@ -1418,15 +1875,12 @@ index 0000000..a6f61dd
 +          closing_ ? progress_ : Part(progress_, start, kItemOpenPart);
 +      const float way = closing_ ? t : Settle(t);
 +      const float opacity = closing_ ? Part(t, .5f, .5f) : Part(t, 0, .38f);
-+      const float angle = kItems[i].angle * std::numbers::pi_v<float> / 180;
 +      gfx::Transform transform;
-+      transform.Translate(
-+          -std::cos(angle) * kItemDistance * .7f * (1 - way),
-+          -std::sin(angle) * kItemDistance * .7f * (1 - way));
-+      const float middle = ItemView::kPadding + kItemSize / 2.f;
-+      transform.Translate(middle, middle);
++      transform.Translate(gfx::ScaleVector2d(GetWay(i), -.7f * (1 - way)));
++      const gfx::Point middle = items_[i]->GetCircleCenter();
++      transform.Translate(middle.x(), middle.y());
 +      transform.Scale(.5f + .5f * way, .5f + .5f * way);
-+      transform.Translate(-middle, -middle);
++      transform.Translate(-middle.x(), -middle.y());
 +      items_[i]->SetTransform(transform);
 +      items_[i]->layer()->SetOpacity(opacity);
 +    }
@@ -1434,6 +1888,7 @@ index 0000000..a6f61dd
 +  }
 +
 +  const Palette palette_;
++  const MenuShape shape_;
 +  const base::RepeatingClosure dismiss_;
 +  std::vector<raw_ptr<ItemView>> items_;
 +  gfx::LinearAnimation animation_;
@@ -1448,6 +1903,7 @@ index 0000000..a6f61dd
 +Menu::Menu(views::Widget* parent,
 +           const gfx::Rect& window_bounds_in_screen,
 +           const Palette& palette,
++           const MenuShape& shape,
 +           bool focus_first_item,
 +           CommandCallback run_command,
 +           base::OnceClosure on_closed)
@@ -1455,16 +1911,20 @@ index 0000000..a6f61dd
 +  delegate_ = std::make_unique<views::WidgetDelegate>();
 +  delegate_->SetAccessibleWindowRole(ax::mojom::Role::kMenu);
 +  delegate_->SetAccessibleTitle(IsRussian() ? u"Меню Zentrix" : u"Zentrix menu");
++  const int reach = static_cast<int>(shape.disc_radius) + kDiscMargin;
++  gfx::Rect bounds =
++      gfx::ToEnclosingRect(gfx::RectF(shape.center, gfx::SizeF()));
++  bounds.Outset(reach);
++  bounds.Offset(window_bounds_in_screen.OffsetFromOrigin());
++  bounds.Intersect(window_bounds_in_screen);
++
++  MenuShape local = shape;
++  local.center -= gfx::Vector2dF(bounds.origin() -
++                                 window_bounds_in_screen.origin());
 +  contents_ = delegate_->SetContentsView(std::make_unique<ContentsView>(
-+      palette,
++      palette, local,
 +      base::BindRepeating(&Menu::OnItemChosen, base::Unretained(this)),
 +      base::BindRepeating(&Menu::Close, base::Unretained(this))));
-+
-+  gfx::Rect bounds(
-+      window_bounds_in_screen.origin(),
-+      gfx::Size(static_cast<int>(kRingCenterX + kDiscRadius) + kDiscMargin,
-+                static_cast<int>(kRingCenterY + kDiscRadius) + kDiscMargin));
-+  bounds.Intersect(window_bounds_in_screen);
 +
 +  widget_ = std::make_unique<views::Widget>();
 +  views::Widget::InitParams params(
@@ -1547,10 +2007,10 @@ index 0000000..a6f61dd
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.h b/chrome/browser/ui/views/zentrix/zentrix_menu.h
 new file mode 100644
-index 0000000..99e05de
+index 0000000..6bdd519
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_menu.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,89 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1558,12 +2018,14 @@ index 0000000..99e05de
 +#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
 +#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
 +
++#include <array>
 +#include <memory>
 +
 +#include "base/functional/callback.h"
 +#include "base/memory/raw_ptr.h"
 +#include "base/scoped_observation.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
++#include "ui/gfx/geometry/point_f.h"
 +#include "ui/views/widget/widget_observer.h"
 +
 +namespace gfx {
@@ -1577,6 +2039,21 @@ index 0000000..99e05de
 +
 +namespace zentrix {
 +
++// Where the menu opens and how its parts lie.
++struct MenuShape {
++  // Middle of the ring inside the window.
++  gfx::PointF center;
++  float ring_size;
++  float ring_edge;
++  float ring_glow;
++  float disc_radius;
++  // From the ring to the middle of each item's circle.
++  float item_distance;
++  // Where the items are, in degrees clockwise from the right.
++  std::array<float, 4> angles;
++  bool labels_below;
++};
++
 +// The arc that the ring opens into on a right click: history, downloads,
 +// bookmarks and settings. It has a window of its own because the page under it
 +// would get the mouse otherwise.
@@ -1588,6 +2065,7 @@ index 0000000..99e05de
 +  Menu(views::Widget* parent,
 +       const gfx::Rect& window_bounds_in_screen,
 +       const Palette& palette,
++       const MenuShape& shape,
 +       bool focus_first_item,
 +       CommandCallback run_command,
 +       base::OnceClosure on_closed);
@@ -1624,10 +2102,10 @@ index 0000000..99e05de
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.cc b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
 new file mode 100644
-index 0000000..b2bf022
+index 0000000..569c48f
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
-@@ -0,0 +1,611 @@
+@@ -0,0 +1,1043 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1637,8 +2115,10 @@ index 0000000..b2bf022
 +#include <algorithm>
 +#include <cmath>
 +#include <memory>
++#include <numbers>
 +#include <string>
 +#include <utility>
++#include <vector>
 +
 +#include "base/functional/bind.h"
 +#include "base/scoped_observation.h"
@@ -1646,21 +2126,32 @@ index 0000000..b2bf022
 +#include "base/task/single_thread_task_runner.h"
 +#include "cc/paint/paint_flags.h"
 +#include "cc/paint/paint_shader.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 +#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/ui/browser_commands.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/layout_constants.h"
++#include "chrome/browser/ui/omnibox/omnibox_controller.h"
++#include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/tabs/tab_style.h"
 +#include "chrome/browser/ui/views/frame/browser_view.h"
 +#include "chrome/browser/ui/views/frame/contents_web_view.h"
 +#include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
++#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
++#include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
 +#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_favorites.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_menu.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_paint.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
 +#include "chrome/common/webui_url_constants.h"
++#include "components/prefs/pref_service.h"
 +#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_entry.h"
 +#include "content/public/browser/web_contents.h"
 +#include "content/public/common/url_constants.h"
 +#include "third_party/skia/include/core/SkPathBuilder.h"
@@ -1674,6 +2165,8 @@ index 0000000..b2bf022
 +#include "ui/compositor/scoped_layer_animation_settings.h"
 +#include "ui/gfx/animation/animation.h"
 +#include "ui/gfx/canvas.h"
++#include "ui/gfx/font_list.h"
++#include "ui/gfx/geometry/outsets_f.h"
 +#include "ui/gfx/geometry/rect_conversions.h"
 +#include "ui/gfx/geometry/skia_conversions.h"
 +#include "ui/gfx/scoped_canvas.h"
@@ -1683,17 +2176,30 @@ index 0000000..b2bf022
 +#include "ui/views/view_targeter.h"
 +#include "ui/views/widget/widget.h"
 +
++#if defined(USE_AURA)
++#include "ui/aura/window.h"
++#endif
++
 +namespace zentrix {
 +
 +namespace {
 +
 +// Room around the line for its glow.
-+constexpr int kGlowMargin = 30;
++constexpr int kGlowMargin = 44;
 +// The strip of light under the open tab.
 +constexpr int kLightHeight = 24;
 +constexpr float kLightLineTop = 10.f;
 +// Seconds that light takes to run once around the ring.
 +constexpr double kTurnSeconds = .85;
++// Text under the big ring, measured from its middle.
++constexpr int kHintDistance = 98;
++constexpr int kHintLineHeight = 24;
++constexpr int kFavoritesGap = 10;
++// A page too small for the big ring keeps the small one.
++constexpr int kHomeMinHeight = 260;
++// The light of the big ring gets weaker and stronger while it waits.
++constexpr base::TimeDelta kBreath = base::Seconds(5);
++constexpr base::TimeDelta kBreathStep = base::Milliseconds(50);
 +constexpr base::TimeDelta kScrimFade = base::Milliseconds(200);
 +constexpr base::TimeDelta kLongestAnimation = base::Minutes(10);
 +
@@ -1706,26 +2212,104 @@ index 0000000..b2bf022
 +  return base::StartsWith(g_browser_process->GetApplicationLocale(), "ru");
 +}
 +
-+bool IsNewTab(content::WebContents* contents) {
-+  if (!contents) {
-+    return true;
++// Looks at the real address: an extension with a new tab page of its own has
++// the same virtual one.
++bool IsNewTab(content::NavigationEntry* entry) {
++  if (!entry) {
++    return false;
 +  }
-+  const GURL& url = contents->GetVisibleURL();
-+  return url.is_empty() || url.IsAboutBlank() ||
-+         (url.SchemeIs(content::kChromeUIScheme) &&
-+          (url.host() == chrome::kChromeUINewTabHost ||
-+           url.host() == chrome::kChromeUINewTabPageHost ||
-+           url.host() == chrome::kChromeUINewTabPageThirdPartyHost));
++  const GURL& url = entry->GetURL();
++  return url.SchemeIs(content::kChromeUIScheme) &&
++         (url.host() == chrome::kChromeUINewTabHost ||
++          url.host() == chrome::kChromeUINewTabPageHost ||
++          url.host() == chrome::kChromeUINewTabPageThirdPartyHost);
 +}
 +
 +}  // namespace
 +
++// Takes the clicks outside of the unfolded line.
++class Overlay::PressView : public views::View {
++  METADATA_HEADER(PressView, views::View)
++
++ public:
++  explicit PressView(Overlay* overlay) : overlay_(overlay) {
++    SetPaintToLayer();
++    GetViewAccessibility().SetIsInvisible(true);
++  }
++
++  // views::View:
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    overlay_->Dismiss();
++    return true;
++  }
++
++  void OnGestureEvent(ui::GestureEvent* event) override {
++    if (event->type() == ui::EventType::kGestureTap) {
++      overlay_->Dismiss();
++      event->SetHandled();
++    }
++  }
++
++ protected:
++  Overlay* overlay() const { return overlay_; }
++
++ private:
++  const raw_ptr<Overlay> overlay_;
++};
++
++BEGIN_METADATA(Overlay, PressView)
++END_METADATA
++
++// The new tab: darkness and a few words under the ring.
++class Overlay::HomeView : public Overlay::PressView {
++  METADATA_HEADER(HomeView, Overlay::PressView)
++
++ public:
++  explicit HomeView(Overlay* overlay) : PressView(overlay) {}
++
++  // views::View:
++  void OnPaint(gfx::Canvas* canvas) override {
++    const Palette palette =
++        GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
++    canvas->DrawColor(palette.background);
++    if (!overlay()->home_ || overlay()->open_ || overlay()->menu_) {
++      return;
++    }
++    const bool russian = IsRussian();
++    std::vector<std::u16string> lines;
++    if (overlay()->browser_view_->GetProfile()->IsOffTheRecord()) {
++      lines.push_back(russian ? u"Инкогнито" : u"Incognito");
++      lines.push_back(
++          russian ? u"История и файлы cookie этого окна не сохранятся."
++                  : u"History and cookies of this window won't be saved.");
++    } else if (!overlay()->IsMenuHintSeen()) {
++      lines.push_back(russian ? u"Начните печатать." : u"Start typing.");
++      lines.push_back(russian ? u"Правый клик по кольцу откроет меню."
++                              : u"Right-click the ring for the menu.");
++    }
++    const gfx::FontList fonts = gfx::FontList().DeriveWithSizeDelta(2);
++    int y = overlay()->GetHomeCenter().y() - this->y() + kHintDistance;
++    for (const std::u16string& line : lines) {
++      canvas->DrawStringRectWithFlags(
++          line, fonts, SkColorSetA(palette.text, 0xB0),
++          gfx::Rect(0, y, width(), kHintLineHeight),
++          gfx::Canvas::TEXT_ALIGN_CENTER);
++      y += kHintLineHeight;
++    }
++  }
++};
++
++BEGIN_METADATA(Overlay, HomeView)
++END_METADATA
++
 +// Paints the ring and holds the toolbar while the ring is a line.
-+class Overlay::RingView : public views::View {
++class Overlay::RingView : public views::View,
++                          public views::ViewTargeterDelegate {
 +  METADATA_HEADER(RingView, views::View)
 +
 + public:
 +  explicit RingView(Overlay* overlay) : overlay_(overlay) {
++    SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
 +    SetPaintToLayer();
 +    layer()->SetFillsBoundsOpaquely(false);
 +    layer()->SetName("ZentrixRing");
@@ -1733,6 +2317,14 @@ index 0000000..b2bf022
 +        IsRussian() ? u"Адрес и поиск" : u"Address and search";
 +    GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
 +    GetViewAccessibility().SetName(name);
++  }
++
++  // views::ViewTargeterDelegate:
++  bool DoesIntersectRect(const views::View* target,
++                         const gfx::Rect& rect) const override {
++    gfx::Rect in_overlay = rect;
++    in_overlay.Offset(x(), y());
++    return overlay_->IsRingHit(in_overlay);
 +  }
 +
 +  // Paints anew the place where the ring was and the place where it is.
@@ -1752,7 +2344,8 @@ index 0000000..b2bf022
 +    const gfx::RectF rect = ToLocal(overlay_->GetRingRect());
 +    const float busy = overlay_->busy_.value;
 +    PaintRing(canvas, rect, std::max(1.f, overlay_->edge_.value),
-+              std::max(0.f, overlay_->glow_.value), 1.f - .72f * busy, palette);
++              std::max(0.f, overlay_->glow_.value), 1.f - .72f * busy, palette,
++              overlay_->breath_);
 +    if (busy <= .01f) {
 +      return;
 +    }
@@ -1785,6 +2378,7 @@ index 0000000..b2bf022
 +    if (event.IsOnlyLeftMouseButton()) {
 +      overlay_->browser_view_->SetFocusToLocationBar(
 +          /*is_user_initiated=*/true);
++      overlay_->OpenLine();
 +    }
 +    return true;
 +  }
@@ -1799,6 +2393,7 @@ index 0000000..b2bf022
 +    if (event->type() == ui::EventType::kGestureTap) {
 +      overlay_->browser_view_->SetFocusToLocationBar(
 +          /*is_user_initiated=*/true);
++      overlay_->OpenLine();
 +      event->SetHandled();
 +    } else if (event->type() == ui::EventType::kGestureLongPress) {
 +      overlay_->ShowMenu(/*from_keyboard=*/false);
@@ -1886,19 +2481,22 @@ index 0000000..b2bf022
 +BEGIN_METADATA(Overlay, LightView)
 +END_METADATA
 +
-+class Overlay::TabObserver : public views::ViewObserver {
++class Overlay::BoundsObserver : public views::ViewObserver {
 + public:
-+  TabObserver(Overlay* overlay, views::View* tab) : overlay_(overlay) {
-+    observation_.Observe(tab);
++  BoundsObserver(views::View* view, base::RepeatingClosure changed)
++      : changed_(std::move(changed)) {
++    observation_.Observe(view);
 +  }
 +
-+  bool IsObserving(views::View* tab) const {
-+    return observation_.IsObservingSource(tab);
++  bool IsObserving(views::View* view) const {
++    return observation_.IsObservingSource(view);
 +  }
 +
 +  // views::ViewObserver:
 +  void OnViewBoundsChanged(views::View* observed_view) override {
-+    overlay_->UpdateLightTarget();
++    // The callback may delete this.
++    base::RepeatingClosure changed = changed_;
++    changed.Run();
 +  }
 +
 +  void OnViewIsDeleting(views::View* observed_view) override {
@@ -1906,7 +2504,7 @@ index 0000000..b2bf022
 +  }
 +
 + private:
-+  const raw_ptr<Overlay> overlay_;
++  const base::RepeatingClosure changed_;
 +  base::ScopedObservation<views::View, views::ViewObserver> observation_{this};
 +};
 +
@@ -1922,14 +2520,19 @@ index 0000000..b2bf022
 +  GetViewAccessibility().SetName(std::string(),
 +                                 ax::mojom::NameFrom::kAttributeExplicitlyEmpty);
 +
-+  scrim_ = AddChildView(std::make_unique<views::View>());
-+  scrim_->SetPaintToLayer();
++  scrim_ = AddChildView(std::make_unique<PressView>(this));
 +  scrim_->layer()->SetFillsBoundsOpaquely(false);
 +  scrim_->layer()->SetOpacity(0);
 +  scrim_->SetCanProcessEventsWithinSubtree(false);
-+  scrim_->GetViewAccessibility().SetIsInvisible(true);
++
++  home_view_ = AddChildView(std::make_unique<HomeView>(this));
++  home_view_->SetVisible(false);
 +
 +  light_ = AddChildView(std::make_unique<LightView>(this));
++  favorites_ = AddChildView(std::make_unique<FavoritesView>(
++      BookmarkModelFactory::GetForBrowserContext(browser_view_->GetProfile()),
++      base::BindRepeating(&Overlay::OpenFavorite, base::Unretained(this))));
++  favorites_->SetVisible(false);
 +  ring_ = AddChildView(std::make_unique<RingView>(this));
 +
 +  // The toolbar leaves its usual place and becomes the inside of the line.
@@ -1949,15 +2552,16 @@ index 0000000..b2bf022
 +  // The menu calls back when it closes.
 +  weak_factory_.InvalidateWeakPtrs();
 +  menu_.reset();
++  breathing_.Stop();
++  SetInertPage(nullptr);
 +  animation_.Stop();
 +}
 +
 +void Overlay::OnFocusChanged(views::View* focused) {
-+  if (focused && toolbar_->Contains(focused)) {
-+    SetOpen(true);
-+    return;
-+  }
-+  if (!open_) {
++  if (IsInLine(focused)) {
++    focus_inside_ = true;
++    UpdateOpen();
++    UpdateBreathing();
 +    return;
 +  }
 +  // Focus also goes away when another window or a bubble of this one becomes
@@ -1967,15 +2571,249 @@ index 0000000..b2bf022
 +      base::BindOnce(&Overlay::CloseIfFocusLeft, weak_factory_.GetWeakPtr()));
 +}
 +
-+void Overlay::CloseIfFocusLeft() {
++bool Overlay::IsFocusInside() const {
 +  const views::Widget* widget = GetWidget();
-+  if (!widget || !widget->IsActive()) {
++  const views::View* focused =
++      widget ? widget->GetFocusManager()->GetFocusedView() : nullptr;
++  return IsInLine(focused);
++}
++
++bool Overlay::IsInLine(const views::View* view) const {
++  return view && (toolbar_->Contains(view) || favorites_->Contains(view));
++}
++
++bool Overlay::HasTypedText() const {
++  const OmniboxViewViews* omnibox =
++      browser_view_->GetLocationBarView()->omnibox_view();
++  return omnibox && !omnibox->GetText().empty();
++}
++
++void Overlay::CloseIfFocusLeft() {
++  UpdateBreathing();
++  const views::Widget* widget = GetWidget();
++  if (!widget || !widget->IsActive() || IsFocusInside()) {
 +    return;
 +  }
++  focus_inside_ = false;
++  wanted_open_ = false;
++  UpdateOpen();
++  // There is nothing to use in the page of a new tab, so what is typed there
++  // always goes to the ring.
 +  const views::View* focused = widget->GetFocusManager()->GetFocusedView();
-+  if (!focused || !toolbar_->Contains(focused)) {
-+    SetOpen(false);
++  if (home_ && GetVisible() &&
++      (!focused || focused == browser_view_->GetActiveContentsWebView())) {
++    browser_view_->SetFocusToLocationBar(/*is_user_initiated=*/false);
 +  }
++}
++
++void Overlay::UpdateOpen() {
++  bool open = focus_inside_;
++  if (open && home_) {
++    // The buttons of the line can be reached with Tab.
++    const views::View* focused =
++        GetWidget() ? GetWidget()->GetFocusManager()->GetFocusedView() : nullptr;
++    const bool on_button =
++        IsInLine(focused) &&
++        focused != browser_view_->GetLocationBarView()->omnibox_view();
++    open = wanted_open_ || HasTypedText() || on_button;
++  }
++  if (open_ != open) {
++    open_ = open;
++    UpdateToolbar();
++    UpdateTargets();
++    UpdateScrim();
++    UpdateInertPage();
++    UpdateBreathing();
++    home_view_->SchedulePaint();
++  }
++  UpdateFavorites();
++}
++
++void Overlay::OpenLine() {
++  wanted_open_ = true;
++  UpdateOpen();
++}
++
++void Overlay::Dismiss() {
++  wanted_open_ = false;
++  if (home_) {
++    browser_view_->GetLocationBarView()->Revert();
++    UpdateOpen();
++    if (!IsFocusInside()) {
++      browser_view_->SetFocusToLocationBar(/*is_user_initiated=*/false);
++    }
++    return;
++  }
++  if (auto* contents = browser_view_->GetActiveContentsWebView()) {
++    contents->RequestFocus();
++  }
++  // A crashed page doesn't take focus.
++  if (IsFocusInside()) {
++    GetFocusManager()->ClearFocus();
++  }
++}
++
++void Overlay::FocusPageAfterHome(base::WeakPtr<content::WebContents> page) {
++  if (!page || page.get() != browser_view_->GetActiveWebContents() || home_ ||
++      wanted_open_ || !IsFocusInside()) {
++    return;
++  }
++  Dismiss();
++}
++
++void Overlay::OnAddressEdited() {
++  if (!HasTypedText()) {
++    wanted_open_ = false;
++  }
++  UpdateOpen();
++  // The address learns that it is being edited only after its text changes.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&Overlay::UpdateFavorites, weak_factory_.GetWeakPtr()));
++}
++
++void Overlay::OpenFavorite(const GURL& url,
++                           ui::mojom::WindowOpenDisposition disposition) {
++  if (disposition == ui::mojom::WindowOpenDisposition::kCurrentTab) {
++    if (auto* contents = browser_view_->GetActiveContentsWebView()) {
++      contents->RequestFocus();
++    }
++  }
++  browser_view_->browser()->OpenGURL(url, disposition);
++}
++
++void Overlay::OnPageChanged() {
++  views::WebView* page = browser_view_->GetActiveContentsWebView();
++  content::WebContents* contents = browser_view_->GetActiveWebContents();
++  if (!page || !contents) {
++    SetInertPage(nullptr);
++    return;
++  }
++  if (!page_observer_ || !page_observer_->IsObserving(page)) {
++    page_observer_ = std::make_unique<BoundsObserver>(
++        page, base::BindRepeating(&Overlay::OnPageChanged,
++                                  weak_factory_.GetWeakPtr()));
++  }
++  if (!text_subscription_ && browser_view_->GetLocationBarView() &&
++      browser_view_->GetLocationBarView()->omnibox_view()) {
++    text_subscription_ =
++        browser_view_->GetLocationBarView()
++            ->omnibox_view()
++            ->AddTextChangedCallback(base::BindRepeating(
++                &Overlay::OnAddressEdited, base::Unretained(this)));
++  }
++
++  gfx::RectF area(page->GetLocalBounds());
++  views::View::ConvertRectToTarget(page, this, &area);
++  const gfx::Rect page_area = gfx::ToEnclosingRect(area);
++  const bool home = GetVisible() && page_area.height() >= kHomeMinHeight &&
++                    IsNewTab(contents->GetController().GetVisibleEntry());
++  const bool covered =
++      home || (GetVisible() && covered_ &&
++               IsNewTab(contents->GetController().GetLastCommittedEntry()));
++  if (home != home_ || covered != covered_ || page_area != page_area_) {
++    if (home && !home_) {
++      // Going back to a new tab leaves the keyboard with its hidden page.
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(&Overlay::CloseIfFocusLeft,
++                                    weak_factory_.GetWeakPtr()));
++    } else if (home_ && !home && !wanted_open_ && !HasTypedText()) {
++      // Going forward from it leaves the keyboard with the folded line.
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(&Overlay::FocusPageAfterHome,
++                                    weak_factory_.GetWeakPtr(),
++                                    contents->GetWeakPtr()));
++      focus_inside_ = false;
++    }
++    home_flight_ = home_flight_ || home_ || home;
++    home_ = home;
++    covered_ = covered;
++    page_area_ = page_area;
++    home_view_->SetBoundsRect(page_area_);
++    home_view_->SetVisible(covered_);
++    home_view_->SchedulePaint();
++    UpdateOpen();
++    PlaceRingView();
++    UpdateTargets();
++    UpdateScrim();
++    UpdateToolbar();
++    UpdateFavorites();
++  }
++  UpdateInertPage();
++  UpdateBreathing();
++}
++
++void Overlay::SetInertPage(content::WebContents* contents) {
++#if defined(USE_AURA)
++  if (inert_page_.get() == contents) {
++    return;
++  }
++  if (inert_page_) {
++    inert_page_->GetNativeView()->SetEventTargetingPolicy(
++        aura::EventTargetingPolicy::kTargetAndDescendants);
++  }
++  inert_page_ = nullptr;
++  if (contents) {
++    inert_page_ = contents->GetWeakPtr();
++    contents->GetNativeView()->SetEventTargetingPolicy(
++        aura::EventTargetingPolicy::kNone);
++  }
++#endif
++}
++
++void Overlay::UpdateInertPage() {
++  const bool inert = GetVisible() && (covered_ || open_);
++  SetInertPage(inert ? browser_view_->GetActiveWebContents() : nullptr);
++  scrim_->SetCanProcessEventsWithinSubtree(open_ && !covered_);
++}
++
++void Overlay::UpdateFavorites() {
++  const gfx::Rect line = GetLineBounds();
++  bool shown = open_ && !favorites_->IsEmpty();
++  if (shown) {
++    // The suggestions take this place as soon as something is typed.
++    shown = home_ ? !HasTypedText()
++                  : !browser_view_->GetLocationBarView()
++                         ->GetOmniboxController()
++                         ->edit_model()
++                         ->user_input_in_progress();
++  }
++  favorites_->SetCentered(home_);
++  favorites_->SetBoundsRect(
++      home_ ? gfx::Rect(line.x(), line.bottom() + kFavoritesGap, line.width(),
++                        FavoritesView::kHeight)
++            : gfx::Rect(0, GetStripHeight(), line.right() + 8,
++                        FavoritesView::kHeight));
++  favorites_->SetVisible(shown);
++}
++
++void Overlay::UpdateBreathing() {
++  const bool breathes = home_ && !open_ && !menu_ && GetWidget() &&
++                        GetWidget()->IsActive() &&
++                        !gfx::Animation::PrefersReducedMotion();
++  if (breathes && !breathing_.IsRunning()) {
++    breathing_.Start(FROM_HERE, kBreathStep,
++                     base::BindRepeating(&Overlay::Breathe,
++                                         base::Unretained(this)));
++  } else if (!breathes && breathing_.IsRunning()) {
++    breathing_.Stop();
++    breath_ = 1;
++    ring_->Refresh();
++  }
++}
++
++void Overlay::Breathe() {
++  if (!GetWidget()->IsActive()) {
++    UpdateBreathing();
++    return;
++  }
++  const double turn = (base::TimeTicks::Now() - base::TimeTicks()) / kBreath;
++  breath_ = .75f + .25f * std::cos(2 * std::numbers::pi * std::fmod(turn, 1.0));
++  ring_->Refresh();
++}
++
++bool Overlay::IsMenuHintSeen() const {
++  return browser_view_->GetProfile()->GetPrefs()->GetBoolean(kMenuHintSeenPref);
 +}
 +
 +void Overlay::SetLoading(bool loading) {
@@ -1987,9 +2825,13 @@ index 0000000..b2bf022
 +    loading_since_ = base::TimeTicks::Now();
 +  }
 +  UpdateTargets();
++  OnPageChanged();
 +}
 +
 +void Overlay::OnActiveTabChanged() {
++  // The tab may be on its way to another window, which decides for itself.
++  SetInertPage(nullptr);
++  wanted_open_ = false;
 +  // The strip learns about the change after the browser window does.
 +  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
 +      FROM_HERE,
@@ -1997,6 +2839,8 @@ index 0000000..b2bf022
 +          [](base::WeakPtr<Overlay> overlay) {
 +            if (overlay) {
 +              overlay->UpdateLightTarget();
++              overlay->OnPageChanged();
++              overlay->UpdateOpen();
 +              overlay->UpdateScrim();
 +            }
 +          },
@@ -2008,11 +2852,11 @@ index 0000000..b2bf022
 +    return;
 +  }
 +  if (open_) {
-+    if (auto* contents = browser_view_->GetActiveContentsWebView()) {
-+      contents->RequestFocus();
-+    }
-+    SetOpen(false);
++    Dismiss();
++    focus_inside_ = home_ && focus_inside_;
++    UpdateOpen();
 +  }
++  browser_view_->GetProfile()->GetPrefs()->SetBoolean(kMenuHintSeenPref, true);
 +  const auto run_command = [](base::WeakPtr<Overlay> overlay, int command) {
 +    if (overlay) {
 +      overlay->GetWidget()->Activate();
@@ -2023,15 +2867,27 @@ index 0000000..b2bf022
 +    if (overlay) {
 +      overlay->menu_.reset();
 +      overlay->UpdateScrim();
++      overlay->UpdateBreathing();
++      overlay->home_view_->SchedulePaint();
 +    }
 +  };
++  MenuShape shape;
++  if (home_) {
++    shape = {GetHomeCenter(), kHomeRingSize, kHomeRingEdge, kHomeRingGlow,
++             250.f, 165.f, {157.f, 113.f, 67.f, 23.f}, true};
++  } else {
++    shape = {gfx::PointF(kRingCenterX, kRingCenterY), kRingSize, kRingEdge,
++             kRingGlow, 334.f, 216.f, {3.f, 28.f, 53.f, 84.f}, false};
++  }
 +  menu_ = std::make_unique<Menu>(
 +      GetWidget(), GetBoundsInScreen(),
 +      GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive)),
-+      from_keyboard,
++      shape, from_keyboard,
 +      base::BindRepeating(run_command, weak_factory_.GetWeakPtr()),
 +      base::BindOnce(on_closed, weak_factory_.GetWeakPtr()));
 +  UpdateScrim();
++  UpdateBreathing();
++  home_view_->SchedulePaint();
 +}
 +
 +void Overlay::Layout(PassKey) {
@@ -2039,12 +2895,10 @@ index 0000000..b2bf022
 +  scrim_->SetBounds(0, strip, width(), std::max(0, height() - strip));
 +  light_->SetBounds(0, strip - 15, width(), kLightHeight);
 +
-+  const gfx::Rect line = GetLineBounds();
-+  gfx::Rect ring_bounds = line;
-+  ring_bounds.Outset(kGlowMargin);
-+  ring_->SetBoundsRect(ring_bounds);
-+  toolbar_->SetBounds(kGlowMargin, kGlowMargin, line.width(), line.height());
++  PlaceRingView();
 +  LayoutSuperclass<views::View>(this);
++  OnPageChanged();
++  UpdateFavorites();
 +
 +  UpdateTargets();
 +  if (!placed_ && width() > 0) {
@@ -2063,18 +2917,30 @@ index 0000000..b2bf022
 +  light_->SchedulePaint();
 +}
 +
++void Overlay::VisibilityChanged(views::View* starting_from, bool is_visible) {
++  OnPageChanged();
++}
++
++bool Overlay::IsRingHit(const gfx::Rect& rect) const {
++  if (open_) {
++    return GetLineBounds().Intersects(rect);
++  }
++  const float size = home_ ? kHomeRingSize : kRingSize;
++  const gfx::PointF center =
++      home_ ? GetHomeCenter() : gfx::PointF(kRingCenterX, kRingCenterY);
++  gfx::RectF hit(center.x() - size / 2, center.y() - size / 2, size, size);
++  hit.Outset(kRingHitOutset);
++  return gfx::ToEnclosingRect(hit).Intersects(rect);
++}
++
 +bool Overlay::DoesIntersectRect(const views::View* target,
 +                                const gfx::Rect& rect) const {
 +  if (target != this) {
 +    return views::ViewTargeterDelegate::DoesIntersectRect(target, rect);
 +  }
-+  if (open_) {
-+    return GetLineBounds().Intersects(rect);
-+  }
-+  gfx::RectF hit(kRingCenterX - kRingSize / 2, kRingCenterY - kRingSize / 2,
-+                 kRingSize, kRingSize);
-+  hit.Outset(kRingHitOutset);
-+  return gfx::ToEnclosingRect(hit).Intersects(rect);
++  return IsRingHit(rect) ||
++         ((covered_ || open_) && page_area_.Intersects(rect)) ||
++         (favorites_->GetVisible() && favorites_->bounds().Intersects(rect));
 +}
 +
 +void Overlay::AnimationProgressed(const gfx::Animation* animation) {
@@ -2107,6 +2973,11 @@ index 0000000..b2bf022
 +  if (!moving && !light_moving && !spinning) {
 +    animation_.Stop();
 +  }
++  if (!moving && home_flight_ && !home_) {
++    home_flight_ = false;
++    PlaceRingView();
++    ApplyFrame();
++  }
 +}
 +
 +void Overlay::AnimationEnded(const gfx::Animation* animation) {
@@ -2115,17 +2986,42 @@ index 0000000..b2bf022
 +  }
 +}
 +
-+void Overlay::SetOpen(bool open) {
-+  if (open_ == open) {
-+    return;
++gfx::PointF Overlay::GetHomeCenter() const {
++  return gfx::PointF(
++      page_area_.x() + page_area_.width() / 2,
++      page_area_.y() + std::round(page_area_.height() * kHomeRingPosition));
++}
++
++void Overlay::PlaceRingView() {
++  const gfx::Rect line = GetLineBounds();
++  gfx::Rect area = line;
++  if (home_ || home_flight_) {
++    // Room for the ring on its way between the strip and the middle.
++    area.Union(gfx::Rect(0, 0, 2 * static_cast<int>(kRingCenterX),
++                         2 * static_cast<int>(kRingCenterY)));
++    gfx::RectF middle(GetHomeCenter(), gfx::SizeF());
++    middle.Outset(gfx::OutsetsF::VH(kHomeRingSize / 2, kHomeLineMaxWidth / 2));
++    area.Union(gfx::ToEnclosingRect(middle));
 +  }
-+  open_ = open;
-+  UpdateToolbar();
-+  UpdateTargets();
-+  UpdateScrim();
++  area.Outset(kGlowMargin);
++  ring_->SetBoundsRect(area);
++  gfx::Rect inside = line;
++  if (home_) {
++    inside.Inset(gfx::Insets::VH((kHomeLineHeight - kLineHeight) / 2, 6));
++  }
++  inside.Offset(-area.OffsetFromOrigin());
++  toolbar_->SetBoundsRect(inside);
 +}
 +
 +gfx::Rect Overlay::GetLineBounds() const {
++  if (home_) {
++    const int line_width =
++        std::max(200, std::min(kHomeLineMaxWidth, page_area_.width() - 32));
++    const gfx::PointF center = GetHomeCenter();
++    return gfx::Rect(center.x() - line_width / 2,
++                     center.y() - kHomeLineHeight / 2, line_width,
++                     kHomeLineHeight);
++  }
 +  const int available = width() - kLineX - kLineTrailingSpace;
 +  return gfx::Rect(kLineX, kLineY, std::clamp(available, 200, kLineMaxWidth),
 +                   kLineHeight);
@@ -2145,8 +3041,14 @@ index 0000000..b2bf022
 +    center_y_.target = line.CenterPoint().y();
 +    width_.target = line.width();
 +    height_.target = line.height();
-+    edge_.target = kLineEdge;
-+    glow_.target = kLineGlow;
++    edge_.target = home_ ? kHomeLineEdge : kLineEdge;
++    glow_.target = home_ ? kHomeLineGlow : kLineGlow;
++  } else if (home_) {
++    center_x_.target = GetHomeCenter().x();
++    center_y_.target = GetHomeCenter().y();
++    width_.target = height_.target = kHomeRingSize;
++    edge_.target = kHomeRingEdge;
++    glow_.target = kHomeRingGlow;
 +  } else {
 +    center_x_.target = kRingCenterX;
 +    center_y_.target = kRingCenterY;
@@ -2154,7 +3056,7 @@ index 0000000..b2bf022
 +    edge_.target = kRingEdge;
 +    glow_.target = kRingGlow;
 +  }
-+  busy_.target = loading_ && !open_ ? 1 : 0;
++  busy_.target = loading_ && !open_ && !home_ ? 1 : 0;
 +  Animate();
 +}
 +
@@ -2168,7 +3070,9 @@ index 0000000..b2bf022
 +    return;
 +  }
 +  if (!tab_observer_ || !tab_observer_->IsObserving(tab_view)) {
-+    tab_observer_ = std::make_unique<TabObserver>(this, tab_view);
++    tab_observer_ = std::make_unique<BoundsObserver>(
++        tab_view, base::BindRepeating(&Overlay::UpdateLightTarget,
++                                      weak_factory_.GetWeakPtr()));
 +  }
 +  gfx::RectF bounds(tab_view->GetLocalBounds());
 +  views::View::ConvertRectToTarget(tab_view, this, &bounds);
@@ -2185,8 +3089,7 @@ index 0000000..b2bf022
 +}
 +
 +void Overlay::UpdateScrim() {
-+  const bool shown = (open_ || menu_) &&
-+                     !IsNewTab(browser_view_->GetActiveWebContents());
++  const bool shown = (open_ || menu_) && !covered_;
 +  ui::ScopedLayerAnimationSettings settings(scrim_->layer()->GetAnimator());
 +  settings.SetTransitionDuration(gfx::Animation::PrefersReducedMotion()
 +                                     ? base::TimeDelta()
@@ -2204,6 +3107,13 @@ index 0000000..b2bf022
 +      std::clamp((width_.value / full - .6f) / .35f, 0.f, 1.f);
 +  toolbar_->layer()->SetOpacity(progress);
 +  toolbar_->SetCanProcessEventsWithinSubtree(open_);
++  // Nothing sticks out of the ring while it is still unfolding.
++  gfx::RectF inside = GetRingRect();
++  inside.Inset(edge_.value);
++  inside.Offset(-ring_->x() - toolbar_->x(), -ring_->y() - toolbar_->y());
++  toolbar_->layer()->SetClipRect(progress < 1
++                                     ? gfx::ToEnclosedRect(inside)
++                                     : toolbar_->GetLocalBounds());
 +}
 +
 +void Overlay::ApplyFrame() {
@@ -2241,10 +3151,10 @@ index 0000000..b2bf022
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.h b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
 new file mode 100644
-index 0000000..a77abc8
+index 0000000..0f9e592
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,167 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2254,21 +3164,30 @@ index 0000000..a77abc8
 +
 +#include <memory>
 +
++#include "base/callback_list.h"
 +#include "base/memory/raw_ptr.h"
 +#include "base/memory/weak_ptr.h"
 +#include "base/time/time.h"
++#include "base/timer/timer.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_spring.h"
 +#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 +#include "ui/gfx/animation/linear_animation.h"
 +#include "ui/views/animation/animation_delegate_views.h"
 +#include "ui/views/view.h"
 +#include "ui/views/view_targeter_delegate.h"
++#include "url/gurl.h"
 +
 +class BrowserView;
 +class ToolbarView;
 +
++namespace content {
++class WebContents;
++}
++
 +namespace zentrix {
 +
++class FavoritesView;
 +class Menu;
 +
 +// The layer of the Zentrix interface over the whole browser window: the ring
@@ -2276,7 +3195,9 @@ index 0000000..a77abc8
 +// and the scrim over the page. It takes over the toolbar, whose controls
 +// become the contents of the unfolded line.
 +//
-+// The line is unfolded for as long as something in it has focus.
++// On a page the line is unfolded for as long as something in it has focus. A
++// new tab has the same ring, only big and in the middle: the address has focus
++// there from the start, and the ring unfolds once something is typed.
 +class Overlay : public views::View,
 +                public views::ViewTargeterDelegate,
 +                public views::AnimationDelegateViews {
@@ -2293,6 +3214,12 @@ index 0000000..a77abc8
 +  // `focused` is the view of the browser window that has focus now, if any.
 +  void OnFocusChanged(views::View* focused);
 +  void SetLoading(bool loading);
++  // The address or the state of the open page has changed.
++  void OnPageChanged();
++  // Unfolds the line even if there is nothing in it.
++  void OpenLine();
++  // Folds the line and gives focus back to the page.
++  void Dismiss();
 +  // Points the light at the tab that is open now.
 +  void OnActiveTabChanged();
 +  void ShowMenu(bool from_keyboard);
@@ -2300,6 +3227,7 @@ index 0000000..a77abc8
 +  // views::View:
 +  void Layout(PassKey) override;
 +  void OnThemeChanged() override;
++  void VisibilityChanged(views::View* starting_from, bool is_visible) override;
 +
 +  // views::ViewTargeterDelegate:
 +  bool DoesIntersectRect(const views::View* target,
@@ -2310,12 +3238,33 @@ index 0000000..a77abc8
 +  void AnimationEnded(const gfx::Animation* animation) override;
 +
 + private:
++  class HomeView;
++  class PressView;
 +  class RingView;
 +  class LightView;
-+  class TabObserver;
++  class BoundsObserver;
 +
-+  void SetOpen(bool open);
++  bool IsFocusInside() const;
++  bool IsInLine(const views::View* view) const;
++  void FocusPageAfterHome(base::WeakPtr<content::WebContents> page);
++  bool HasTypedText() const;
++  void UpdateOpen();
 +  void CloseIfFocusLeft();
++  // Lets the overlay have the mouse over `contents` instead of the page, or
++  // over no page at all.
++  void SetInertPage(content::WebContents* contents);
++  void UpdateInertPage();
++  void OnAddressEdited();
++  void UpdateFavorites();
++  void OpenFavorite(const GURL& url,
++                    ui::mojom::WindowOpenDisposition disposition);
++  bool IsRingHit(const gfx::Rect& rect) const;
++  void UpdateBreathing();
++  void Breathe();
++  bool IsMenuHintSeen() const;
++  gfx::PointF GetHomeCenter() const;
++  // Moves the view with the ring and the toolbar to where they are needed.
++  void PlaceRingView();
 +  gfx::Rect GetLineBounds() const;
 +  gfx::RectF GetRingRect() const;
 +  void UpdateTargets();
@@ -2329,12 +3278,25 @@ index 0000000..a77abc8
 +  const raw_ptr<BrowserView> browser_view_;
 +  raw_ptr<ToolbarView> toolbar_;
 +  raw_ptr<views::View> scrim_ = nullptr;
++  raw_ptr<HomeView> home_view_ = nullptr;
 +  raw_ptr<LightView> light_ = nullptr;
++  raw_ptr<FavoritesView> favorites_ = nullptr;
 +  raw_ptr<RingView> ring_ = nullptr;
 +  std::unique_ptr<Menu> menu_;
 +
 +  bool open_ = false;
 +  bool loading_ = false;
++  // The open tab is a new one, so the ring is in the middle.
++  bool home_ = false;
++  // The page of the new tab is hidden, also while the next one is on its way.
++  bool covered_ = false;
++  // The ring may still be on its way from or to the middle.
++  bool home_flight_ = false;
++  // The person has asked for the line.
++  bool wanted_open_ = false;
++  bool focus_inside_ = false;
++  // The part of the window with the page.
++  gfx::Rect page_area_;
 +  // False until the first layout: nothing flies in when a window opens.
 +  bool placed_ = false;
 +  bool light_placed_ = false;
@@ -2348,7 +3310,12 @@ index 0000000..a77abc8
 +  base::TimeTicks loading_since_;
 +  gfx::LinearAnimation animation_;
 +  // Follows the open tab while it moves.
-+  std::unique_ptr<TabObserver> tab_observer_;
++  std::unique_ptr<BoundsObserver> tab_observer_;
++  std::unique_ptr<BoundsObserver> page_observer_;
++  base::WeakPtr<content::WebContents> inert_page_;
++  base::CallbackListSubscription text_subscription_;
++  base::RepeatingTimer breathing_;
++  float breath_ = 1;
 +  base::WeakPtrFactory<Overlay> weak_factory_{this};
 +};
 +
@@ -2357,10 +3324,10 @@ index 0000000..a77abc8
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_OVERLAY_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_paint.cc b/chrome/browser/ui/views/zentrix/zentrix_paint.cc
 new file mode 100644
-index 0000000..bbd1b8e
+index 0000000..698b3ad
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_paint.cc
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,82 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2396,7 +3363,8 @@ index 0000000..bbd1b8e
 +               float edge,
 +               float glow,
 +               float edge_opacity,
-+               const Palette& palette) {
++               const Palette& palette,
++               float glow_opacity) {
 +  const float radius = std::min(bounds.width(), bounds.height()) / 2;
 +  const SkRRect outline =
 +      SkRRect::MakeRectXY(gfx::RectFToSkRect(bounds), radius, radius);
@@ -2405,7 +3373,7 @@ index 0000000..bbd1b8e
 +  cc::PaintFlags flags;
 +  flags.setAntiAlias(true);
 +  flags.setColor(SkColors::kBlack);
-+  flags.setLooper(GlowLooper(glow / 2, palette.glow, .75f * edge_opacity));
++  flags.setLooper(GlowLooper(glow / 2, palette.glow, .75f * edge_opacity * glow_opacity));
 +  SkRRect spread = outline;
 +  spread.outset(glow * .12f, glow * .12f);
 +  canvas->sk_canvas()->drawRRect(spread, flags);
@@ -2427,7 +3395,7 @@ index 0000000..bbd1b8e
 +    inner.setStyle(cc::PaintFlags::kStroke_Style);
 +    inner.setStrokeWidth(edge);
 +    inner.setColor(SkColors::kBlack);
-+    inner.setLooper(GlowLooper(glow * .4f, palette.glow, .5f * edge_opacity));
++    inner.setLooper(GlowLooper(glow * .4f, palette.glow, .5f * edge_opacity * glow_opacity));
 +    canvas->sk_canvas()->drawRRect(middle, inner);
 +  }
 +
@@ -2444,10 +3412,10 @@ index 0000000..bbd1b8e
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_paint.h b/chrome/browser/ui/views/zentrix/zentrix_paint.h
 new file mode 100644
-index 0000000..8fc3921
+index 0000000..d6546a0
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_paint.h
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,29 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2471,7 +3439,8 @@ index 0000000..8fc3921
 +               float edge,
 +               float glow,
 +               float edge_opacity,
-+               const Palette& palette);
++               const Palette& palette,
++               float glow_opacity = 1.f);
 +
 +}  // namespace zentrix
 +
@@ -2531,10 +3500,10 @@ index 0000000..f06ddbd
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SPRING_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_style.h b/chrome/browser/ui/views/zentrix/zentrix_style.h
 new file mode 100644
-index 0000000..720e23b
+index 0000000..b337c68
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_style.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,68 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2569,6 +3538,17 @@ index 0000000..720e23b
 +
 +// Where the tab strip starts, so that the first tab clears the ring.
 +inline constexpr int kTabStripLeadingSpace = 38;
++
++// The ring in the middle of a new tab, and the line it unfolds into there.
++inline constexpr float kHomeRingSize = 116.f;
++inline constexpr float kHomeRingEdge = 4.f;
++inline constexpr float kHomeRingGlow = 30.f;
++inline constexpr int kHomeLineMaxWidth = 600;
++inline constexpr int kHomeLineHeight = 46;
++inline constexpr float kHomeLineEdge = 2.6f;
++inline constexpr float kHomeLineGlow = 26.f;
++// How far down the page the middle of the ring is.
++inline constexpr float kHomeRingPosition = .4f;
 +
 +struct Palette {
 +  SkColor background;
