@@ -95,7 +95,8 @@ def main():
                           '--no-first-run', '--no-default-browser-check', '--lang=ru',
                           '--enable-logging=stderr',
                           # These machines have animations turned off.
-                          '--force-prefers-no-reduced-motion', *options], stdout=log, stderr=log)
+                          '--force-prefers-no-reduced-motion',
+                          *sys.argv[3:], *options], stdout=log, stderr=log)
 
     start('--window-position=0,0', '--window-size=1000,700', f'http://{site}/0')
     # The first page of a new profile may stay blank until it is reloaded.
@@ -105,6 +106,13 @@ def main():
 
     def key(*keys):
         pyautogui.hotkey(*keys)
+
+    def forward():
+        # With Alt held, pyautogui's arrow is a digit of the number pad.
+        extended, up = 1, 2
+        press = ctypes.windll.user32.keybd_event
+        for code, flags in ((0x12, 0), (0x27, extended), (0x27, extended | up), (0x12, up)):
+            press(code, 0, flags, 0)
 
     def ring(button='left'):
         # The frame of a window that is not maximized is a few points wide.
@@ -168,7 +176,7 @@ def main():
     pyautogui.write('ab', interval=.1)
     shot('18i-back-and-typing')
     key('esc')
-    key('alt', 'right')
+    forward()
     shot('18j-forward', 2)
     key('ctrl', 'w')
     key('alt', 'f')
