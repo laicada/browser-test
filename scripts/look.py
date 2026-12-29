@@ -96,7 +96,10 @@ def main():
                           '--enable-logging=stderr', *options], stdout=log, stderr=log)
 
     start('--window-position=0,0', '--window-size=1000,700', f'http://{site}/0')
-    shot('01-site', 12)
+    # The first page of a new profile may stay blank until it is reloaded.
+    time.sleep(10)
+    pyautogui.hotkey('f5')
+    shot('01-site', 2)
 
     def key(*keys):
         pyautogui.hotkey(*keys)
