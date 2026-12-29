@@ -1,3 +1,18 @@
+diff --git a/chrome/browser/download/download_prefs.cc b/chrome/browser/download/download_prefs.cc
+index 757ba9c..80079a2 100644
+--- a/chrome/browser/download/download_prefs.cc
++++ b/chrome/browser/download/download_prefs.cc
+@@ -387,7 +387,9 @@ void DownloadPrefs::RegisterProfilePrefs(
+   registry->RegisterIntegerPref(policy::policy_prefs::kDownloadRestrictions, 0);
+   // TODO(chlily): Clean up the following two prefs once SysUI integration is
+   // enabled by default.
+-  registry->RegisterBooleanPref(prefs::kDownloadBubblePartialViewEnabled, true);
++  registry->RegisterBooleanPref(prefs::kDownloadBubblePartialViewEnabled,
++                                // Zentrix: the ring shows it already.
++                                false);
+   registry->RegisterIntegerPref(prefs::kDownloadBubblePartialViewImpressions,
+                                 0);
+ 
 diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
 index 8755288..cb93d72 100644
 --- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
@@ -4298,3 +4313,26 @@ index c23cef8..254308e 100644
  
  BASE_FEATURE(kAimServerEligibilityEnabled, base::FEATURE_ENABLED_BY_DEFAULT);
  
+diff --git a/components/performance_manager/user_tuning/prefs.cc b/components/performance_manager/user_tuning/prefs.cc
+index 8effd2c..d1b0287 100644
+--- a/components/performance_manager/user_tuning/prefs.cc
++++ b/components/performance_manager/user_tuning/prefs.cc
+@@ -32,15 +32,15 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+       kMemorySaverModeTimeBeforeDiscardInMinutes,
+       kDefaultMemorySaverModeTimeBeforeDiscardInMinutes);
+   registry->RegisterIntegerPref(
+-      kMemorySaverModeState, static_cast<int>(MemorySaverModeState::kDisabled));
++      kMemorySaverModeState, static_cast<int>(MemorySaverModeState::kEnabled));
+   registry->RegisterIntegerPref(
+       kMemorySaverModeAggressiveness,
+-      static_cast<int>(MemorySaverModeAggressiveness::kMedium));
++      static_cast<int>(MemorySaverModeAggressiveness::kAggressive));
+   registry->RegisterIntegerPref(
+       kBatterySaverModeState,
+       static_cast<int>(BatterySaverModeState::kEnabledBelowThreshold));
+   registry->RegisterTimePref(kLastBatteryUseTimestamp, base::Time());
+-  registry->RegisterBooleanPref(kDiscardRingTreatmentEnabled, true);
++  registry->RegisterBooleanPref(kDiscardRingTreatmentEnabled, false);
+   registry->RegisterBooleanPref(kTabFreezingEnabled, true);
+   registry->RegisterBooleanPref(kPerformanceInterventionNotificationEnabled,
+                                 true);
