@@ -198,6 +198,11 @@ def restore(args):
         run(['7z', 'x', archive, f'-o{ROOT}', '-y', '-bso0', '-bsp0'])
         archive.unlink()
     apply_patch()
+    wanted = (REPO / 'args.gn').read_bytes()
+    if (OUT / 'args.gn').read_bytes() != wanted:
+        # The build notices the new file and runs gn again by itself.
+        (OUT / 'args.gn').write_bytes(wanted)
+        summary('args.gn has changed')
     summary(f'Restored in {minutes(started)} min')
     disk_summary()
 

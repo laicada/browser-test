@@ -216,6 +216,108 @@ index 01c89d9..e1a9a6f 100644
      case LayoutConstant::kTabStripHeight:
        return GetLayoutConstant(LayoutConstant::kTabHeight) +
               GetLayoutConstant(LayoutConstant::kTabStripPadding);
+diff --git a/chrome/browser/ui/omnibox/omnibox_edit_model.cc b/chrome/browser/ui/omnibox/omnibox_edit_model.cc
+index 83ac1df..1cb987b 100644
+--- a/chrome/browser/ui/omnibox/omnibox_edit_model.cc
++++ b/chrome/browser/ui/omnibox/omnibox_edit_model.cc
+@@ -1472,20 +1472,13 @@ void OmniboxEditModel::OnKillFocus() {
+ }
+ 
+ bool OmniboxEditModel::OnEscapeKeyPressed() {
+-  const char* kOmniboxEscapeHistogramName = "Omnibox.Escape";
+-
+-  // If there is temporary text (i.e. a non default suggestion is selected),
+-  // revert it.
++  // One press drops what was typed, closes the suggestions and gives focus back
++  // to the page, which folds the address line.
+   if (has_temporary_text_) {
+-    base::UmaHistogramEnumeration(kOmniboxEscapeHistogramName,
+-                                  OmniboxEscapeAction::kRevertTemporaryText);
+     RevertTemporaryTextAndPopup();
+-    return true;
+   }
+ 
+-  // We do not clear the pending entry from the omnibox when a load is first
+-  // stopped.  If the user presses Escape while stopped, whether editing or not,
+-  // we clear it.
++  // The pending entry stays in the omnibox when a load is stopped. Clear it.
+   if (controller_->client()->CurrentPageExists() &&
+       !controller_->client()->IsLoading()) {
+     controller_->client()->DiscardNonCommittedNavigations();
+@@ -1494,59 +1487,20 @@ bool OmniboxEditModel::OnEscapeKeyPressed() {
+     }
+   }
+ 
+-  // Close the popup if it's open.
+   if (controller_->IsPopupOpen()) {
+-    base::UmaHistogramEnumeration(kOmniboxEscapeHistogramName,
+-                                  OmniboxEscapeAction::kClosePopup);
+ #if !BUILDFLAG(IS_ANDROID)
+     if (auto* popup_closer = controller_->client()->GetOmniboxPopupCloser()) {
+       popup_closer->CloseWithReason(
+           omnibox::PopupCloseReason::kEscapeKeyPressed);
+     }
+ #endif
+-    return true;
+   }
+ 
+-  // Unconditionally revert/select all.  This ensures any popup, whether due to
+-  // normal editing or ZeroSuggest, is closed, and the full text is selected.
+-  // This in turn allows the user to use escape to quickly select all the text
+-  // for ease of replacement, and matches other browsers.
+-  bool user_input_was_in_progress = user_input_in_progress_;
+-  // TODO(crbug.com/40230336): If the popup was open, `user_input_in_progress_`
+-  //  *should* also be true; checking `user_text_` in the DCHECK below, and
+-  //  checking `popup_was_open` in the if predicate below *should* be
+-  //  unnecessary. However, that's not always the case (see
+-  //  `user_input_in_progress_` comment in the header).
+   if (view_) {
+     view_->RevertAll();
+-    view_->SelectAll(true);
+-  }
+-
+-  // On the "contextual tasks" page in particular, we need to (implicitly) blur
+-  // the omnibox and focus the web contents, in order to ensure that the user
+-  // doesn't accidentally copy an "about:blank" URL from the Omnibox.
+-  if (controller_->client()->IsContextualTasksPage()) {
+-    base::UmaHistogramEnumeration(kOmniboxEscapeHistogramName,
+-                                  OmniboxEscapeAction::kBlur);
+-    controller_->client()->FocusWebContents();
+-    return true;
+-  }
+-
+-  if (user_input_was_in_progress) {
+-    base::UmaHistogramEnumeration(kOmniboxEscapeHistogramName,
+-                                  OmniboxEscapeAction::kClearUserInput);
+-    // If the user was in the midst of editing, don't cancel any underlying page
+-    // load.  This doesn't match IE or Firefox, but seems more correct.  Note
+-    // that we do allow the page load to be stopped in the case where
+-    // ZeroSuggest was visible; this is so that it's still possible to focus the
+-    // address bar and hit escape once to stop a load even if the address being
+-    // loaded triggers the ZeroSuggest popup.
+-    return true;
+   }
+ 
+-  // Blur the omnibox and focus the web contents.
+-  base::UmaHistogramEnumeration(kOmniboxEscapeHistogramName,
+-                                OmniboxEscapeAction::kBlur);
++  base::UmaHistogramEnumeration("Omnibox.Escape", OmniboxEscapeAction::kBlur);
+   controller_->client()->FocusWebContents();
+   return true;
+ }
+diff --git a/chrome/browser/ui/omnibox/omnibox_next_features.cc b/chrome/browser/ui/omnibox/omnibox_next_features.cc
+index 282f1cd..40cb2be 100644
+--- a/chrome/browser/ui/omnibox/omnibox_next_features.cc
++++ b/chrome/browser/ui/omnibox/omnibox_next_features.cc
+@@ -51,7 +51,7 @@ BASE_FEATURE(kWebUIOmniboxPopup, ENABLED);
+ 
+ // If enabled, Omnibox popup will transition to AI-Mode with the compose-box
+ // panel taking up the whole of the popup, covering the location bar completely.
+-BASE_FEATURE(kWebUIOmniboxAimPopup, ENABLED);
++BASE_FEATURE(kWebUIOmniboxAimPopup, DISABLED);
+ 
+ // If enabled, the Omnibox Popup will enable a different UI state when on a
+ // webpage.
 diff --git a/chrome/browser/ui/startup/infobar_utils.cc b/chrome/browser/ui/startup/infobar_utils.cc
 index 94d977b..8950ed1 100644
 --- a/chrome/browser/ui/startup/infobar_utils.cc
@@ -570,7 +672,7 @@ index 4145694..050506c 100644
    // during immersive reveal.
    // On Aura, this view is owned by the browser frame. On mac, this view is
 diff --git a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
-index 7cf0758..2cd23c5 100644
+index 7cf0758..39cab1c 100644
 --- a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
 @@ -46,6 +46,7 @@
@@ -581,7 +683,45 @@ index 7cf0758..2cd23c5 100644
  #include "chrome/common/buildflags.h"
  #include "chrome/grit/generated_resources.h"
  #include "components/tab_groups/tab_group_id.h"
-@@ -651,10 +652,14 @@ void HorizontalTabStripRegionViewOld::UpdateTabStripMargin() {
+@@ -60,6 +61,7 @@
+ #include "ui/compositor/layer.h"
+ #include "ui/gfx/geometry/insets.h"
+ #include "ui/gfx/geometry/point.h"
++#include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/accessible_pane_view.h"
+ #include "ui/views/actions/action_view_controller.h"
+ #include "ui/views/border.h"
+@@ -77,6 +79,19 @@ inline constexpr int kTabStripRegionInternalPaddingMac = 12;
+ 
+ namespace {
+ 
++// The ring takes the place of the tab search button. The button itself has to
++// stay: the tab search bubble hangs from it.
++void HideComboButton(TabStripComboButton* button) {
++  button->SetPaintToLayer();
++  button->layer()->SetFillsBoundsOpaquely(false);
++  button->layer()->SetOpacity(0);
++  button->SetCanProcessEventsWithinSubtree(false);
++  button->GetViewAccessibility().SetIsInvisible(true);
++  for (views::View* child : button->children()) {
++    child->SetFocusBehavior(views::View::FocusBehavior::NEVER);
++  }
++}
++
+ class FrameGrabHandle : public views::View {
+   METADATA_HEADER(FrameGrabHandle, views::View)
+ 
+@@ -573,6 +588,9 @@ HorizontalTabStripRegionViewOld::GetExpandOnHoverLock(
+ }
+ 
+ bool HorizontalTabStripRegionViewOld::HasLeadingButtons() const {
++  if (zentrix::UsesRing(browser_view_->browser())) {
++    return false;
++  }
+   if (combo_button_ && combo_button_->GetVisible() &&
+       ((combo_button_->start_button() &&
+         combo_button_->start_button()->GetVisible()) ||
+@@ -651,10 +669,13 @@ void HorizontalTabStripRegionViewOld::UpdateTabStripMargin() {
    std::optional<int> tab_strip_left_margin;
    int current_leading_width = 0;
  
@@ -590,8 +730,35 @@ index 7cf0758..2cd23c5 100644
 -                        (combo_button_->end_button() &&
 -                         combo_button_->end_button()->GetVisible()))) {
 +  if (combo_button_ && zentrix::UsesRing(browser_view_->browser())) {
-+    // The ring takes the place of the tab search button.
-+    combo_button_->SetVisible(false);
++    HideComboButton(combo_button_);
++  } else if (combo_button_ &&
++             ((combo_button_->start_button() &&
++               combo_button_->start_button()->GetVisible()) ||
++              (combo_button_->end_button() &&
++               combo_button_->end_button()->GetVisible()))) {
+     combo_button_->SetPaintToLayer();
+     combo_button_->layer()->SetFillsBoundsOpaquely(false);
+     current_leading_width +=
+@@ -856,6 +877,9 @@ void HorizontalTabStripRegionViewNew::ChildPreferredSizeChanged(
+ }
+ 
+ bool HorizontalTabStripRegionViewNew::HasLeadingButtons() const {
++  if (zentrix::UsesRing(browser_view()->browser())) {
++    return false;
++  }
+   if (combo_button_ && combo_button_->GetVisible() &&
+       ((combo_button_->start_button() &&
+         combo_button_->start_button()->GetVisible()) ||
+@@ -1084,10 +1108,13 @@ void HorizontalTabStripRegionViewNew::UpdateTabStripMargin() {
+   std::optional<int> tab_strip_left_margin;
+   int current_leading_width = 0;
+ 
+-  if (combo_button_ && ((combo_button_->start_button() &&
+-                         combo_button_->start_button()->GetVisible()) ||
+-                        (combo_button_->end_button() &&
+-                         combo_button_->end_button()->GetVisible()))) {
++  if (combo_button_ && zentrix::UsesRing(browser_view()->browser())) {
++    HideComboButton(combo_button_);
 +  } else if (combo_button_ &&
 +             ((combo_button_->start_button() &&
 +               combo_button_->start_button()->GetVisible()) ||
@@ -759,6 +926,44 @@ index 5814020..abcdfe0 100644
    }
  
    if (chrome::CanOpenTaskManager()) {
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 0bf5b0e..3bdb430 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -90,6 +90,7 @@
+ #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions_container.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+ #include "chrome/browser/ui/views/user_education/browser_help_bubble.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/browser/ui/webui/cr_components/composebox/composebox_handler.h"
+ #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_ui.h"
+@@ -253,6 +254,11 @@ LocationBarView::LocationBarView(BrowserWindowInterface* browser,
+             return false;
+           }
+ 
++          // The unfolded ring is the outline there.
++          if (v->browser_ && zentrix::UsesRing(v->browser_)) {
++            return false;
++          }
++
+           // Show focus ring when the Omnibox is visibly focused and either the
+           // popup is closed or it's the full WebUI popup, which keeps the
+           // focused look (see `ShouldUsePopupOpenAppearance()`). Under the full
+diff --git a/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.cc b/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.cc
+index 2873dfa..ef12a15 100644
+--- a/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.cc
++++ b/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.cc
+@@ -324,7 +324,8 @@ gfx::Insets RoundedOmniboxResultsFrame::GetLocationBarAlignmentInsets() {
+   if (ui::TouchUiController::Get()->touch_ui()) {
+     return gfx::Insets::TLBR(6, 1, 5, 1);
+   }
+-  return gfx::Insets::VH(5, 6);
++  // The list hangs inside the unfolded ring and must not cover its edge.
++  return gfx::Insets();
+ }
+ 
+ // static
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 index 6c8c3d3..da2a4fe 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc

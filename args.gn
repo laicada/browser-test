@@ -11,3 +11,6 @@ v8_symbol_level = 0
 
 use_siso = true
 use_remoteexec = false
+
+# Without this, Chromium turns on dozens of Google's experiments, not its own defaults.
+disable_fieldtrial_testing_config = true

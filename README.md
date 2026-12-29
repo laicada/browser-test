@@ -12,7 +12,7 @@ One job may run for 6 hours at most, and Chromium takes far longer, so the build
 
 Settings are in `trial.json`; build flags are in `args.gn`. Pushing a change to either of them starts a build. To build a change of the patch, start from the last finished run: set the three fields below and push.
 
-To continue a run that broke, set `resume_run` to its id, `resume_checkpoint` to the last good `checkpoint-N`, and `source_run` to the run that has the `source` artifact. Leave the version and `args.gn` as they were. Sources and finished build folders are kept for 30 days.
+To continue a run that broke, set `resume_run` to its id, `resume_checkpoint` to the last good `checkpoint-N`, and `source_run` to the run that has the `source` artifact. Leave the version as it was. Sources and finished build folders are kept for 30 days.
 
 Pushing a change of `look.json` (a run and the name of its artifact) or `scripts/look.py` takes the pictures again without a build.
 

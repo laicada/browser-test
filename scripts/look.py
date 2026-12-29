@@ -57,7 +57,7 @@ def shot(name, wait=1.2):
     print(name, flush=True)
 
 
-def burst(name, action, count=9):
+def burst(name, action, count=16):
     """Pictures taken one right after another while something moves."""
     threading.Timer(.05, action).start()
     started = time.monotonic()
@@ -93,7 +93,9 @@ def main():
     def start(*options):
         subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-profile"}',
                           '--no-first-run', '--no-default-browser-check', '--lang=ru',
-                          '--enable-logging=stderr', *options], stdout=log, stderr=log)
+                          '--enable-logging=stderr',
+                          # These machines have animations turned off.
+                          '--force-prefers-no-reduced-motion', *options], stdout=log, stderr=log)
 
     start('--window-position=0,0', '--window-size=1000,700', f'http://{site}/0')
     # The first page of a new profile may stay blank until it is reloaded.
@@ -117,7 +119,6 @@ def main():
     shot('05-unfolded')
     pyautogui.write('127', interval=.08)
     shot('06-typing')
-    key('esc')
     key('esc')
     shot('07-folded-by-escape')
     key('ctrl', 'l')
