@@ -33,6 +33,20 @@ PAGES = {'Поля': 'seagreen', 'Маяк': 'steelblue', 'Кофе': 'sienna', 
 
 class Site(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path.startswith('/file'):
+            # A file that takes about six seconds.
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Disposition', 'attachment; filename="notes.txt"')
+            self.send_header('Content-Length', str(60 * 65536))
+            self.end_headers()
+            try:
+                for _ in range(60):
+                    self.wfile.write(b'text ' * 13107 + b'\n')
+                    time.sleep(.1)
+            except OSError:
+                pass
+            return
         number = int(self.path.strip('/')) if self.path.strip('/').isdigit() else 0
         if self.path.startswith('/slow'):
             time.sleep(SLOW_SECONDS)
@@ -197,6 +211,34 @@ def main():
     time.sleep(1.2)
     pyautogui.click(26 + 216, 22 + 11)
     shot('21-history-from-menu', 2.5)
+    key('ctrl', 'w')
+    key('ctrl', 'l')
+    pyautogui.write(f'{site}/file', interval=.02)
+    burst('24-downloads-ring-appears', lambda: key('enter'))
+    shot('24a-downloading', 1.5)
+    time.sleep(3)
+    burst('24b-downloads-ring-leaves', lambda: None, count=70)
+    shot('24c-downloaded', 2)
+    key('ctrl', 'j')
+    shot('24d-downloads-page', 2)
+    # Puts three tabs to sleep.
+    key('ctrl', 'l')
+    pyautogui.write('chrome://discards', interval=.02)
+    key('enter')
+    time.sleep(3)
+    for row in range(2, 5):
+        key('ctrl', 'f')
+        pyautogui.write('[Proactive', interval=.02)
+        time.sleep(1)
+        for _ in range(row - 1):
+            key('enter')
+        key('esc')
+        time.sleep(.3)
+        key('enter')
+        time.sleep(1.5)
+    shot('25-sleeping-tabs', 2)
+    key('ctrl', '2')
+    shot('25a-tab-awake', 2)
     for number in range(30):
         key('ctrl', 't')
     shot('22-many-tabs', 3)
