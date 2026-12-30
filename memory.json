@@ -1,7 +1,5 @@
 [
-  {"kind": "z-plain-sites", "run": "52760375550", "artifact": "zentrix-win-x64", "options": ""},
-  {"kind": "z-purge-sites", "run": "52760375550", "artifact": "zentrix-win-x64", "options": "--enable-features=MemoryPurgeOnFreeze,MemoryPurgeInBackground:memory_purge_background_min_delay/20s/memory_purge_background_max_delay/40s"},
-  {"kind": "z-purge-reset-sites", "run": "52760375550", "artifact": "zentrix-win-x64", "options": "--enable-features=MemoryPurgeResetPressureOnForeground,MemoryPurgeOnFreeze,MemoryPurgeInBackground:memory_purge_background_min_delay/20s/memory_purge_background_max_delay/40s"},
-  {"kind": "z-cache-sites", "run": "52760375550", "artifact": "zentrix-win-x64", "options": "--disable-features=MemoryCacheStrongReference"},
-  {"kind": "z-all-sites", "run": "52760375550", "artifact": "zentrix-win-x64", "options": "--enable-features=MemoryPurgeOnFreeze,MemoryPurgeInBackground:memory_purge_background_min_delay/20s/memory_purge_background_max_delay/40s --disable-features=MemoryCacheStrongReference"}
+  { "kind": "chromium-restart", "run": "52288645057", "artifact": "chromium-win-x64", "options": "" },
+  { "kind": "build3-restart", "run": "52812224275", "artifact": "zentrix-win-x64", "options": "" },
+  { "kind": "build3-sites", "run": "52812224275", "artifact": "zentrix-win-x64", "options": "" }
 ]

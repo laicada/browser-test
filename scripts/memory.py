@@ -192,6 +192,20 @@ def main():
             measure(f'10 real sites, {seconds} s later')
         stop()
         return
+    if KIND.endswith('-restart'):
+        # The tabs of the last time come back.
+        (profile / 'Preferences').write_text(json.dumps({'session': {'restore_on_startup': 1}}))
+        watch_start('first start', 'about:blank')
+        start(*SITES)
+        time.sleep(60)
+        measure('10 real sites')
+        with urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json/version') as answer:
+            link = websocket.create_connection(json.load(answer)['webSocketDebuggerUrl'], timeout=20)
+        link.send(json.dumps({'id': 1, 'method': 'Browser.close'}))
+        time.sleep(12)
+        stop()
+        watch_start('start with the 10 tabs of the last time')
+        return
     # A new profile gets its lists and other parts in the first minute.
     start('about:blank')
     time.sleep(60)
