@@ -159,6 +159,7 @@ def watch_start(name, *pages):
           f'main process highest {max(r[2] for r in row):.0f} MB, at the end {row[-1][2]:.0f} MB', flush=True)
     print('   seconds:processes:main:all ' + ' '.join(f'{t:.0f}:{n}:{m:.0f}:{a:.0f}' for t, n, m, a in row), flush=True)
     measure(name)
+    print('   open:', [t['url'][:40] for t in targets()], flush=True)
     stop()
 
 
@@ -202,6 +203,8 @@ def main():
             link = websocket.create_connection(json.load(answer)['webSocketDebuggerUrl'], timeout=20)
         link.send(json.dumps({'id': 1, 'method': 'Browser.close'}))
         time.sleep(12)
+        for file in (FOLDER / 'profile' / 'Default' / 'Sessions').glob('*'):
+            print('   ', file.name, file.stat().st_size, flush=True)
         stop()
         watch_start('start with the 10 tabs of the last time', '--restore-last-session')
         return
