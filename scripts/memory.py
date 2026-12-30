@@ -1,0 +1,185 @@
+"""Measures how much memory a built browser takes, process by process."""
+
+import collections
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import psutil
+import websocket
+
+CHROME, FOLDER, KIND, OPTIONS = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4:]
+PORT = 9333
+MB = 1 << 20
+
+# The same in every run: many elements, some script data, a picture on a canvas.
+PAGE = '''<!doctype html><meta charset="utf-8"><title>Page %s</title>
+<style>.card{border:1px solid #ccc;padding:8px;margin:4px;display:inline-block;width:180px}</style>
+<h1>Page %s</h1><div id="all"></div><script>
+const all = document.getElementById('all'); window.kept = [];
+for (let i = 0; i < 3000; i++) { const card = document.createElement('div');
+  card.className = 'card item-' + i % 200 + ' block' + i; card.innerHTML =
+  `<h3 class="title-${i}">Name ${i}</h3><p>Some text of the card</p><a href="/${i}">More</a>`;
+  all.append(card); kept.push({i, text: 'value ' + i, list: [i, i + 1, i + 2]}); }
+</script>'''
+
+SITES = ['https://www.youtube.com/', 'https://github.com/chromium/chromium', 'https://www.independent.co.uk/',
+         'https://edition.cnn.com/', 'https://www.theguardian.com/', 'https://en.wikipedia.org/wiki/Web_browser',
+         'https://www.twitch.tv/', 'https://www.bbc.com/', 'https://sinoptik.ua/', 'https://www.speedtest.net/']
+
+
+class Site(BaseHTTPRequestHandler):
+    def do_GET(self):
+        name = self.headers['Host'].split('.')[0]
+        body = (PAGE % (name, name)).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def start(*pages):
+    subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER / "profile"}', '--no-first-run',
+                      '--no-default-browser-check', '--window-size=1280,900', '--remote-allow-origins=*',
+                      f'--remote-debugging-port={PORT}', *OPTIONS, *pages],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def stop():
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F', '/T'], capture_output=True)
+    time.sleep(3)
+
+
+def measure(name):
+    kinds = collections.defaultdict(list)
+    for process in psutil.process_iter(['name']):
+        if process.info['name'] != 'chrome.exe':
+            continue
+        try:
+            line = ' '.join(process.cmdline())
+            info = process.memory_full_info()
+        except psutil.Error:
+            continue
+        kind = re.search(r'--type=([\w-]+)', line)
+        kind = kind[1] if kind else 'browser'
+        part = re.search(r'--utility-sub-type=([\w.]+)', line)
+        if part:
+            kind += ' ' + part[1].split('.')[-1]
+        if '--extension-process' in line:
+            kind += ' extension'
+        kinds[kind].append((info.uss / MB, info.private / MB))
+    total = [sum(p[i] for ps in kinds.values() for p in ps) for i in (0, 1)]
+    print(f'MEMORY {KIND} | {name} | all: {sum(map(len, kinds.values()))} processes, '
+          f'{total[0]:.0f} MB in use, {total[1]:.0f} MB private', flush=True)
+    for kind, processes in sorted(kinds.items(), key=lambda item: -sum(p[0] for p in item[1])):
+        print(f'   {kind}: {len(processes)} = {sum(p[0] for p in processes):.0f} MB in use, '
+              f'{sum(p[1] for p in processes):.0f} private  [' +
+              ' '.join(f'{p[0]:.0f}' for p in sorted(processes, reverse=True)) + ']', flush=True)
+
+
+def targets():
+    with urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json') as answer:
+        return [t for t in json.load(answer) if t['type'] == 'page']
+
+
+def dump(name):
+    """What the memory is taken by inside each process."""
+    with urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json/version') as answer:
+        address = json.load(answer)['webSocketDebuggerUrl']
+    link = websocket.create_connection(address, timeout=60)
+    events = []
+
+    def ask(number, method, until=None, **params):
+        link.send(json.dumps({'id': number, 'method': method, 'params': params}))
+        while True:
+            message = json.loads(link.recv())
+            if message.get('method') == 'Tracing.dataCollected':
+                events.extend(message['params']['value'])
+            if message.get('method') == until if until else message.get('id') == number:
+                return message
+
+    ask(1, 'Tracing.start', traceConfig={
+        'includedCategories': ['disabled-by-default-memory-infra'], 'excludedCategories': ['*'],
+        'memoryDumpConfig': {'triggers': []}})
+    print('DUMP', KIND, name, ask(2, 'Tracing.requestMemoryDump', levelOfDetail='detailed').get('result'))
+    ask(3, 'Tracing.end', until='Tracing.tracingComplete')
+    link.close()
+    names, sizes = {}, collections.defaultdict(lambda: collections.defaultdict(float))
+    for event in events:
+        if event.get('name') == 'process_name':
+            names[event['pid']] = event['args']['name']
+        for path, info in event.get('args', {}).get('dumps', {}).get('allocators', {}).items():
+            size = info.get('attrs', {}).get('size')
+            # A few levels are enough, without the numbers of single objects.
+            if size and path.count('/') <= 3:
+                path = re.sub(r'0x[0-9a-fA-F]+|\d{2,}', 'N', path)
+                sizes[event['pid']][path] += int(size['value'], 16) / MB
+    grouped = collections.defaultdict(list)
+    for pid, paths in sizes.items():
+        grouped[names.get(pid, '?')].append(paths)
+    for kind, processes in grouped.items():
+        together = collections.Counter()
+        for paths in processes:
+            together.update(paths)
+        print(f'  {kind} x{len(processes)}')
+        for path, size in together.most_common(60 if len(processes) < 3 else 45):
+            if size / len(processes) >= .7:
+                print(f'    {size / len(processes):8.1f} MB each  {path}')
+    sys.stdout.flush()
+
+
+def attempt(action, *arguments):
+    try:
+        action(*arguments)
+    except Exception as error:  # The other numbers are worth keeping.
+        print('Failed:', action.__name__, repr(error), flush=True)
+
+
+def main():
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print('Machine', psutil.virtual_memory().total // MB, 'MB,', os.cpu_count(), 'cores', flush=True)
+    profile = FOLDER / 'profile' / 'Default'
+    profile.mkdir(parents=True, exist_ok=True)
+    if KIND.endswith('no-ads-rules'):
+        (profile / 'Preferences').write_text(json.dumps(
+            {'profile': {'default_content_setting_values': {'ads': 1}}}))
+    # A new profile gets its lists and other parts in the first minute.
+    start('about:blank')
+    time.sleep(60)
+    stop()
+    start('about:blank')
+    time.sleep(40)
+    measure('one empty tab')
+    attempt(dump, 'one empty tab')
+    stop()
+    start(*(f'http://site{n}.localhost:{server.server_port}/' for n in range(10)))
+    time.sleep(50)
+    measure('10 equal pages')
+    attempt(dump, '10 equal pages')
+    stop()
+    start(*SITES)
+    time.sleep(100)
+    measure('10 real sites')
+    attempt(dump, '10 real sites')
+    time.sleep(120)
+    measure('10 real sites, 2 minutes later')
+    for target in targets()[1:]:
+        urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json/close/{target["id"]}').close()
+    time.sleep(40)
+    measure('all but one closed')
+    stop()
+
+
+main()

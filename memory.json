@@ -1,0 +1,7 @@
+[
+  { "kind": "chromium", "run": "52288645057", "artifact": "chromium-win-x64", "options": "" },
+  { "kind": "zentrix", "run": "52760375550", "artifact": "zentrix-win-x64", "options": "" },
+  { "kind": "zentrix-no-ads-rules", "run": "52760375550", "artifact": "zentrix-win-x64", "options": "" },
+  { "kind": "zentrix-no-spare", "run": "52760375550", "artifact": "zentrix-win-x64", "options": "--disable-features=SpareRendererForSitePerProcess" },
+  { "kind": "zentrix-small-js", "run": "52760375550", "artifact": "zentrix-win-x64", "options": "--js-flags=--optimize-for-size" }
+]
