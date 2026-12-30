@@ -13,6 +13,499 @@ index 757ba9c..80079a2 100644
    registry->RegisterIntegerPref(prefs::kDownloadBubblePartialViewImpressions,
                                  0);
  
+diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+index 153960c..a1179a0 100644
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -1676,10 +1676,6 @@ Profile* RenderViewContextMenu::GetProfile() const {
+ }
+ 
+ int RenderViewContextMenu::GetSearchForImageIdc() const {
+-  if (base::FeatureList::IsEnabled(lens::features::kLensStandalone) &&
+-      lens::IsDefaultSearchProviderGoogleForLens(GetProfile())) {
+-    return IDC_CONTENT_CONTEXT_SEARCHLENSFORIMAGE;
+-  }
+   return IDC_CONTENT_CONTEXT_SEARCHWEBFORIMAGE;
+ }
+ 
+@@ -2462,46 +2458,11 @@ void RenderViewContextMenu::AppendSearchWebForImageItems() {
+ }
+ 
+ void RenderViewContextMenu::AppendGlicShareImageItem() {
+-  if (!CanAppendGlicShareImageItem()) {
+-    return;
+-  }
+-  tabs::TabInterface* tab =
+-      tabs::TabInterface::MaybeGetFromContents(source_web_contents_);
+-  // Ensure we're in a tab for these items.
+-  if (tab) {
+-    menu_model_.AddItemWithIcon(
+-        IDC_CONTENT_CONTEXT_GLICSHAREIMAGE,
+-        l10n_util::GetStringUTF16(IDS_GLIC_BUTTON_ENTRYPOINT_ASK_GEMINI_LABEL),
+-        ui::ImageModel::FromVectorIcon(
+-            glic::GlicVectorIconManager::GetVectorIcon(
+-                IDR_GLIC_BUTTON_VECTOR_ICON),
+-            ui::kColorMenuIcon, kTabMenuIconSize));
+-    menu_model_.SetElementIdentifierAt(
+-        menu_model_.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_GLICSHAREIMAGE)
+-            .value(),
+-        kGlicShareImageMenuItem);
+-    glic_share_image_item_shown_ = true;
+-  }
++  // Zentrix keeps this menu short.
+ }
+ 
+ void RenderViewContextMenu::AppendIndigoItem() {
+-  if (!CanAppendIndigoItem()) {
+-    return;
+-  }
+-  tabs::TabInterface* tab =
+-      tabs::TabInterface::MaybeGetFromContents(source_web_contents_);
+-  auto* controller = indigo::IndigoPageActionController::From(tab);
+-  CHECK(controller);
+-  menu_model_.AddItemWithStringIdAndIcon(
+-      IDC_CONTENT_CONTEXT_INDIGO, IDS_INDIGO_CONTEXT_MENU_TEXT,
+-      ui::ImageModel::FromVectorIcon(
+-          indigo::IndigoPageActionController::GetEntryPointVectorIcon(),
+-          ui::kColorMenuIcon, kTabMenuIconSize));
+-  menu_model_.SetIsNewFeatureAt(
+-      menu_model_.GetItemCount() - 1,
+-      UserEducationService::MaybeShowNewBadge(GetBrowserContext(),
+-                                              features::kIndigoContextMenu));
+-  controller->OnContextMenuShown();
++  // Zentrix keeps this menu short.
+ }
+ 
+ void RenderViewContextMenu::AppendAudioItems() {
+@@ -2886,33 +2847,7 @@ void RenderViewContextMenu::AppendCopyItem() {
+ }
+ 
+ void RenderViewContextMenu::AppendLinkToTextItems() {
+-  if (!GetPrefs(browser_context_)
+-           ->GetBoolean(prefs::kScrollToTextFragmentEnabled)) {
+-    return;
+-  }
+-
+-  // Disable for glic.
+-  if (IsAnyGlicWebContents(this)) {
+-    return;
+-  }
+-
+-  // Only show copy link to highlight for publicly accessible web pages.
+-  if (!params_.page_url.SchemeIsHTTPOrHTTPS()) {
+-    return;
+-  }
+-
+-  if (link_to_text_menu_observer_) {
+-    return;
+-  }
+-
+-  link_to_text_menu_observer_ = LinkToTextMenuObserver::Create(
+-      this,
+-      content::GlobalRenderFrameHostId(render_process_id_, render_frame_id_),
+-      GetToastController());
+-  if (link_to_text_menu_observer_) {
+-    observers_.AddObserver(link_to_text_menu_observer_.get());
+-    link_to_text_menu_observer_->InitMenu(params_);
+-  }
++  // Zentrix keeps this menu short.
+ }
+ 
+ void RenderViewContextMenu::AppendPrintItem() {
+@@ -2995,12 +2930,7 @@ void RenderViewContextMenu::AppendTranslateOrPartialTranslateItem() {
+ }
+ 
+ void RenderViewContextMenu::AppendMediaRouterItem() {
+-  if (media_router::MediaRouterEnabled(browser_context_)) {
+-    AddItemWithOptionalIcon(IDC_ROUTE_MEDIA, IDS_MEDIA_ROUTER_MENU_ITEM_TITLE,
+-                            features::IsRoundedIconsEnabled()
+-                                ? kCastIcon
+-                                : kCastChromeRefreshOldIcon);
+-  }
++  // Zentrix keeps this menu short.
+ }
+ 
+ void RenderViewContextMenu::AppendReadAnythingItem() {
+@@ -3048,23 +2978,11 @@ void RenderViewContextMenu::AppendReadAnythingItem() {
+ }
+ 
+ void RenderViewContextMenu::AppendSaveToMemoryBanksItem() {
+-  if (base::FeatureList::IsEnabled(context_hub::features::kMemoryBanks) &&
+-      !menu_model_.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_SAVE_TO_MEMORY_BANKS)
+-           .has_value()) {
+-    menu_model_.AddItemWithStringId(IDC_CONTENT_CONTEXT_SAVE_TO_MEMORY_BANKS,
+-                                    IDS_CONTENT_CONTEXT_SAVE_TO_MEMORY_BANKS);
+-  }
++  // Zentrix keeps this menu short.
+ }
+ 
+ void RenderViewContextMenu::AppendBrowseMemoryBanksItem() {
+-  if (base::FeatureList::IsEnabled(context_hub::features::kMemoryBanks) &&
+-      base::FeatureList::IsEnabled(
+-          browser::context_hub::mojom::kMemoryBanksSearchPalette) &&
+-      !menu_model_.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_BROWSE_MEMORY_BANKS)
+-           .has_value()) {
+-    menu_model_.AddItemWithStringId(IDC_CONTENT_CONTEXT_BROWSE_MEMORY_BANKS,
+-                                    IDS_CONTENT_CONTEXT_BROWSE_MEMORY_BANKS);
+-  }
++  // Zentrix keeps this menu short.
+ }
+ 
+ bool RenderViewContextMenu::CanSaveImageToMemoryBanks() const {
+@@ -3450,112 +3368,11 @@ void RenderViewContextMenu::AppendSharingItems() {
+ }
+ 
+ void RenderViewContextMenu::AppendRegionSearchItem() {
+-  auto* entry_point_controller =
+-      GetBrowser() ? lens::LensOverlayEntryPointController::From(GetBrowser())
+-                   : nullptr;
+-  ui::ImageModel icon = GetLensContextMenuIcon();
+-
+-  if (entry_point_controller && entry_point_controller->IsEnabled()) {
+-    // If the entrypoint is ephermally hidden, exit early so the item is not
+-    // added.
+-    if (!entry_point_controller->AreVisible()) {
+-      return;
+-    }
+-
+-    Profile* const profile = GetProfile();
+-    const bool show_ask_google =
+-        contextual_tasks::ShouldShowAskGoogleContextMenu(profile);
+-    const bool use_submenu =
+-        contextual_tasks::ShouldUseContextualTasksContextMenuSubmenu(profile);
+-    ui::SimpleMenuModel* target_model =
+-        use_submenu ? &contextual_tasks_submenu_model_ : &menu_model_;
+-
+-    const ui::ImageModel ask_google_icon = ui::ImageModel::FromVectorIcon(
+-        features::IsRoundedIconsEnabled() ? omnibox::kSearchSparkIcon
+-                                          : omnibox::kSearchSparkOldIcon,
+-        ui::kColorMenuIcon, kTabMenuIconSize);
+-
+-    if (show_ask_google) {
+-      target_model->AddItemWithStringIdAndIcon(
+-          IDC_CONTENT_CONTEXT_ASK_GOOGLE_ABOUT_THIS_PAGE,
+-          IDS_CONTEXTUAL_SEARCH_ASK_GOOGLE_ABOUT_THIS_PAGE, ask_google_icon);
+-      const int ask_google_command_index =
+-          target_model
+-              ->GetIndexOfCommandId(
+-                  IDC_CONTENT_CONTEXT_ASK_GOOGLE_ABOUT_THIS_PAGE)
+-              .value();
+-      target_model->SetElementIdentifierAt(ask_google_command_index,
+-                                           kAskGoogleAboutThisPageItem);
+-      target_model->SetIsNewFeatureAt(
+-          ask_google_command_index,
+-          UserEducationService::MaybeShowNewBadge(
+-              GetBrowserContext(),
+-              contextual_tasks::kContextualTasksUpdatedEntryPoints));
+-    }
+-
+-    target_model->AddItemWithStringIdAndIcon(
+-        IDC_CONTENT_CONTEXT_LENS_REGION_SEARCH,
+-        lens::GetLensOverlayEntrypointLabelAltIds(/*is_context_menu=*/true),
+-        icon);
+-    const int command_index =
+-        target_model
+-            ->GetIndexOfCommandId(IDC_CONTENT_CONTEXT_LENS_REGION_SEARCH)
+-            .value();
+-    target_model->SetElementIdentifierAt(command_index, kRegionSearchItem);
+-
+-    // If using the submenu, attach it to the parent menu model.
+-    if (use_submenu) {
+-      menu_model_.AddSubMenuWithStringIdAndIcon(
+-          IDC_CONTENT_CONTEXT_CONTEXTUAL_TASKS_SUBMENU,
+-          IDS_CONTEXTUAL_SEARCH_SEARCH_WITH_GOOGLE,
+-          &contextual_tasks_submenu_model_, ask_google_icon);
+-      const int submenu_index =
+-          menu_model_
+-              .GetIndexOfCommandId(IDC_CONTENT_CONTEXT_CONTEXTUAL_TASKS_SUBMENU)
+-              .value();
+-      menu_model_.SetElementIdentifierAt(submenu_index,
+-                                         kContextualTasksSubmenuItem);
+-    }
+-
+-    return;
+-  }
+-
+-  // GetImageSearchProvider can return null in unit tests or when the default
+-  // search provider is disabled by policy. In these cases, we align with the
+-  // search web for image menu item by not adding the region search menu item.
+-  const TemplateURL* provider = GetImageSearchProvider();
+-  if (provider) {
+-    const int region_search_idc = GetRegionSearchIdc();
+-    const int resource_id = IDS_CONTENT_CONTEXT_LENS_REGION_SEARCH;
+-
+-    ui::ImageModel fallback_icon = icon;
+-    if (!lens::IsDefaultSearchProviderGoogleForLens(GetProfile())) {
+-      fallback_icon = ui::ImageModel();
+-    }
+-
+-    menu_model_.AddItemWithIcon(
+-        region_search_idc,
+-        l10n_util::GetStringFUTF16(resource_id,
+-                                   GetImageSearchProviderName(provider)),
+-        fallback_icon);
+-
+-    menu_model_.SetElementIdentifierAt(
+-        menu_model_.GetIndexOfCommandId(region_search_idc).value(),
+-        kRegionSearchItem);
+-
+-    MaybePrepareForLensQuery();
+-  }
++  // Zentrix keeps this menu short.
+ }
+ 
+ void RenderViewContextMenu::AppendLiveCaptionItem() {
+-  if (captions::IsLiveCaptionFeatureSupported() &&
+-      base::FeatureList::IsEnabled(media::kLiveCaptionRightClick)) {
+-    PrefService* prefs = GetPrefs(browser_context_);
+-    int string_id = prefs->GetBoolean(prefs::kLiveCaptionEnabled)
+-                        ? IDS_CONTENT_CONTEXT_LIVE_CAPTION_DISABLE
+-                        : IDS_CONTENT_CONTEXT_LIVE_CAPTION_ENABLE;
+-    menu_model_.AddItemWithStringId(IDC_LIVE_CAPTION, string_id);
+-  }
++  // Zentrix keeps this menu short.
+ }
+ 
+ // Menu delegate functions -----------------------------------------------------
+@@ -4972,108 +4789,12 @@ bool RenderViewContextMenu::AppendQRCodeGeneratorItem(
+     bool draw_icon,
+     bool add_separator,
+     bool ignore_simplification) {
+-  if (features::IsMenuSimplificationEnabled() && !ignore_simplification) {
+-    return false;
+-  }
+-
+-  if (!IsQRCodeGeneratorEnabled()) {
+-    return false;
+-  }
+-
+-  if (add_separator) {
+-    menu_model_.AddSeparator(ui::NORMAL_SEPARATOR);
+-  }
+-
+-  auto string_id = for_image ? IDS_CONTEXT_MENU_GENERATE_QR_CODE_IMAGE
+-                             : IDS_CONTEXT_MENU_GENERATE_QR_CODE_PAGE;
+-#if BUILDFLAG(IS_MAC)
+-  draw_icon &= features::IsMenuSimplificationEnabled();
+-#endif
+-  if (draw_icon) {
+-    const gfx::VectorIcon* qr_code_icon = &kQrcodeGeneratorCustomIcon;
+-    if (features::IsMenuSimplificationEnabled()) {
+-      if (features::IsRoundedIconsEnabled()) {
+-        qr_code_icon = &kQrCodeIcon;
+-      } else {
+-        qr_code_icon = &kQrCodeChromeRefreshOldIcon;
+-      }
+-    }
+-    menu_model_.AddItemWithStringIdAndIcon(
+-        IDC_CONTENT_CONTEXT_GENERATE_QR_CODE, string_id,
+-        ui::ImageModel::FromVectorIcon(*qr_code_icon));
+-  } else {
+-    menu_model_.AddItemWithStringId(IDC_CONTENT_CONTEXT_GENERATE_QR_CODE,
+-                                    string_id);
+-  }
+-
+-  return true;
++  // Zentrix keeps this menu short.
++  return false;
+ }
+ 
+ void RenderViewContextMenu::AppendSendTabToSelfItem(bool add_separator) {
+-  if (!embedder_web_contents_) {
+-    return;
+-  }
+-
+-  // Determine the target URL to share based on what element was right-clicked:
+-  // if the context menu was triggered on a valid link, offer to share the
+-  // link destination URL; otherwise, offer to share the active page URL.
+-  const bool is_link = params_.link_url.is_valid();
+-  if (is_link && !base::FeatureList::IsEnabled(
+-                     send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2)) {
+-    return;
+-  }
+-  const GURL target_url = is_link
+-                              ? params_.link_url
+-                              : embedder_web_contents_->GetLastCommittedURL();
+-
+-  // Only returns false when unshareable (e.g., incognito, invalid scheme,
+-  // policy disabled). Signed-out or zero-device states still return true
+-  // (`kOfferSignIn` or `kInformNoTargetDevice`) to show promos.
+-  if (!send_tab_to_self::ShouldDisplayEntryPoint(embedder_web_contents_,
+-                                                 target_url)) {
+-    return;
+-  }
+-
+-  if (add_separator) {
+-    menu_model_.AddSeparator(ui::NORMAL_SEPARATOR);
+-  }
+-
+-  // TODO(crbug.com/530097533): Investigate improved title handling when the
+-  // user interacts with the right-click flow on a hyperlink (e.g., fetching
+-  // the destination page title or using a domain fallback if anchor text is
+-  // empty).
+-  send_tab_to_self_submenu_ =
+-      send_tab_to_self::SendTabToSelfSubMenuModel::MaybeCreateForTab(
+-          embedder_web_contents_,
+-          is_link ? send_tab_to_self::ShareEntryPoint::kLinkMenu
+-                  : send_tab_to_self::ShareEntryPoint::kContentMenu,
+-          target_url,
+-          is_link ? base::UTF16ToUTF8(params_.link_text) : std::string());
+-
+-  if (send_tab_to_self_submenu_) {
+-    menu_model_.AddSubMenuWithStringId(IDC_SEND_TAB_TO_SELF,
+-                                       IDS_CONTEXT_MENU_SEND_TAB_TO_SELF,
+-                                       send_tab_to_self_submenu_.get());
+-    // TODO(crbug.com/516708776): Remove new feature tag when no longer new.
+-    menu_model_.SetIsNewFeatureAt(
+-        menu_model_.GetItemCount() - 1,
+-        UserEducationService::MaybeShowNewBadge(
+-            GetBrowserContext(),
+-            send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2));
+-  } else {
+-    menu_model_.AddItemWithStringId(IDC_SEND_TAB_TO_SELF,
+-                                    IDS_CONTEXT_MENU_SEND_TAB_TO_SELF);
+-  }
+-
+-#if BUILDFLAG(IS_MAC)
+-  if (!features::IsMenuSimplificationEnabled()) {
+-    return;
+-  }
+-#endif
+-  menu_model_.SetIconForCommandId(
+-      IDC_SEND_TAB_TO_SELF,
+-      ui::ImageModel::FromVectorIcon(
+-          features::IsRoundedIconsEnabled() ? kDevicesIcon : kDevicesOldIcon));
++  // Zentrix keeps this menu short.
+ }
+ 
+ std::unique_ptr<ui::DataTransferEndpoint>
+@@ -5937,72 +5658,7 @@ void RenderViewContextMenu::ExecProtocolHandlerSettings(int event_flags) {
+ }
+ 
+ void RenderViewContextMenu::MaybeAppendOpenGlicItem(bool add_separator) {
+-  if (glic_item_shown_) {
+-    return;
+-  }
+-  if (!content_type_->SupportsGroup(ContextMenuContentType::ITEM_GROUP_GLIC)) {
+-    return;
+-  }
+-
+-  // Append an item for opening Glic
+-  if (!IsNormalBrowser()) {
+-    return;
+-  }
+-
+-  if (IsPasswordField()) {
+-    return;
+-  }
+-
+-  if (glic::GlicEnabling::IsContextualMenuItemEnabled(GetProfile(),
+-                                                      params_.selection_text) &&
+-      !IsAnyGlicWebContents(this)) {
+-    base::ReplaceChars(params_.selection_text, AutocompleteInput::kInvalidChars,
+-                       u" ", &params_.selection_text);
+-    base::TrimWhitespace(params_.selection_text, base::TRIM_ALL,
+-                         &params_.selection_text);
+-    const bool is_page_eligible = IsPageContextEligible(source_web_contents_);
+-    const bool show_text_selection_menu_item =
+-        glic::GlicEnabling::IsTextSelectionContextMenuEnabled(GetProfile()) &&
+-        !params_.selection_text.empty() && is_page_eligible;
+-
+-    const std::string arm = features::kGlicContextMenuArm.Get();
+-    const bool show_summarize_page = (arm == "arm2");
+-
+-    std::u16string label;
+-    if (show_text_selection_menu_item) {
+-      std::u16string printable_selection_text = PrintableSelectionText();
+-      EscapeAmpersands(&printable_selection_text);
+-      // The auto-submit arm sends the page along with the selection, so the
+-      // label mentions both.
+-      const int label_id =
+-          glic::GetGlicProviderSpec(GetProfile())
+-                  .GetTextSelectionContextMenuFeatureParams()
+-                  .auto_submit
+-              ? IDS_GLIC_CONTEXT_MENU_ASK_GEMINI_ABOUT_PAGE_AND_SELECTION
+-              : IDS_GLIC_CONTEXT_MENU_ASK_GEMINI_ABOUT;
+-      label = l10n_util::GetStringFUTF16(label_id, printable_selection_text);
+-    } else if (show_summarize_page) {
+-      label = l10n_util::GetStringUTF16(
+-          IDS_GLIC_CONTEXT_MENU_SUMMARIZE_PAGE_WITH_GEMINI);
+-    } else {
+-      label = l10n_util::GetStringUTF16(
+-          IDS_GLIC_BUTTON_ENTRYPOINT_ASK_GEMINI_LABEL);
+-    }
+-
+-    menu_model_.AddItemWithIcon(IDC_CONTENT_CONTEXT_GLIC, label,
+-                                ui::ImageModel::FromVectorIcon(
+-                                    glic::GlicVectorIconManager::GetVectorIcon(
+-                                        IDR_GLIC_BUTTON_VECTOR_ICON),
+-                                    ui::kColorMenuIcon, kTabMenuIconSize));
+-    menu_model_.SetIsNewFeatureAt(
+-        menu_model_.GetItemCount() - 1,
+-        UserEducationService::MaybeShowNewBadge(GetBrowserContext(),
+-                                                features::kGlicContextMenu));
+-    if (add_separator) {
+-      menu_model_.AddSeparator(ui::NORMAL_SEPARATOR);
+-    }
+-    glic_item_shown_ = true;
+-  }
++  // Zentrix keeps this menu short.
+ }
+ 
+ bool RenderViewContextMenu::CanAppendGlicSmartSuggestionItem() const {
+@@ -6032,51 +5688,7 @@ void RenderViewContextMenu::AppendGlicSmartSuggestionItem(
+ }
+ 
+ void RenderViewContextMenu::MaybeAppendGlicSmartSuggestionItem() {
+-  if (!CanAppendGlicSmartSuggestionItem() || IsPasswordField()) {
+-    return;
+-  }
+-  const bool has_selection =
+-      !base::TrimWhitespace(params_.selection_text, base::TRIM_ALL).empty();
+-  const bool is_image = content_type_->SupportsGroup(
+-                            ContextMenuContentType::ITEM_GROUP_MEDIA_IMAGE) &&
+-                        params_.has_image_contents &&
+-                        !params_.node_bounds.IsEmpty();
+-  if (!has_selection && !is_image &&
+-      content_type_->SupportsGroup(ContextMenuContentType::ITEM_GROUP_LINK)) {
+-    return;
+-  }
+-  const bool is_editable = content_type_->SupportsGroup(
+-                               ContextMenuContentType::ITEM_GROUP_EDITABLE) &&
+-                           !params_.node_bounds.IsEmpty();
+-  const bool is_page =
+-      content_type_->SupportsGroup(ContextMenuContentType::ITEM_GROUP_PAGE) ||
+-      (content_type_->SupportsGroup(
+-           ContextMenuContentType::ITEM_GROUP_MEDIA_PLUGIN) &&
+-       IsFullPagePlugin());
+-  if (!has_selection && !is_image && !is_editable && !is_page) {
+-    return;
+-  }
+-
+-  // A text selection takes precedence over an image.
+-  std::u16string label;
+-  if (has_selection) {
+-    std::u16string printable_selection_text = PrintableSelectionText();
+-    base::ReplaceChars(printable_selection_text,
+-                       AutocompleteInput::kInvalidChars, u" ",
+-                       &printable_selection_text);
+-    base::TrimWhitespace(printable_selection_text, base::TRIM_ALL,
+-                         &printable_selection_text);
+-    EscapeAmpersands(&printable_selection_text);
+-    label = l10n_util::GetStringFUTF16(
+-        IDS_GLIC_CONTEXT_MENU_ASK_ABOUT_SELECTION, printable_selection_text);
+-  } else if (is_page) {
+-    label =
+-        l10n_util::GetStringUTF16(IDS_GLIC_CONTEXT_MENU_ASK_ABOUT_THIS_PAGE);
+-  } else {
+-    label = l10n_util::GetStringUTF16(IDS_GLIC_CONTEXT_MENU_ASK_ABOUT_THIS);
+-  }
+-
+-  AppendGlicSmartSuggestionItem(label);
++  // Zentrix keeps this menu short.
+ }
+ 
+ void RenderViewContextMenu::ExecPictureInPicture() {
 diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
 index 8755288..cb93d72 100644
 --- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
@@ -105,7 +598,7 @@ index d9c2776..b59db73 100644
    command_updater_->UpdateCommandEnabled(IDC_TOGGLE_MULTITASK_MENU, true);
    command_updater_->UpdateCommandEnabled(IDC_MINIMIZE_WINDOW, true);
 diff --git a/chrome/browser/ui/browser_ui_prefs.cc b/chrome/browser/ui/browser_ui_prefs.cc
-index 4d00217..e4cdbcf 100644
+index 4d00217..a5759f1 100644
 --- a/chrome/browser/ui/browser_ui_prefs.cc
 +++ b/chrome/browser/ui/browser_ui_prefs.cc
 @@ -14,6 +14,7 @@
@@ -116,7 +609,18 @@ index 4d00217..e4cdbcf 100644
  #include "chrome/common/pref_names.h"
  #include "components/policy/core/common/policy_pref_names.h"
  #include "components/pref_registry/pref_registry_syncable.h"
-@@ -234,6 +235,7 @@ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
+@@ -33,6 +34,10 @@
+ #endif
+ 
+ void RegisterBrowserPrefs(PrefRegistrySimple* registry) {
++  registry->RegisterDoublePref(zentrix::kGlowPref, 1.0);
++  registry->RegisterBooleanPref(zentrix::kMotionPref, true);
++  registry->RegisterBooleanPref(zentrix::kSiteLightPref, false);
++  registry->RegisterBooleanPref(zentrix::kFavoritesPref, true);
+   registry->RegisterBooleanPref(prefs::kAllowFileSelectionDialogs, true);
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+@@ -234,6 +239,7 @@ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
        user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
    registry->RegisterListPref(prefs::kHttpAllowlist);
    registry->RegisterBooleanPref(prefs::kHttpsUpgradesEnabled, true);
@@ -124,6 +628,30 @@ index 4d00217..e4cdbcf 100644
  
    registry->RegisterDictionaryPref(prefs::kHttpsUpgradeFallbacks);
    registry->RegisterDictionaryPref(prefs::kHttpsUpgradeNavigations);
+diff --git a/chrome/browser/ui/chrome_pages.cc b/chrome/browser/ui/chrome_pages.cc
+index 7826c64..56d4aa7 100644
+--- a/chrome/browser/ui/chrome_pages.cc
++++ b/chrome/browser/ui/chrome_pages.cc
+@@ -91,6 +91,7 @@
+ #if !BUILDFLAG(IS_ANDROID)
+ #include "base/metrics/histogram_functions.h"
+ #include "chrome/browser/signin/identity_manager_factory.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
+ #include "chrome/browser/web_applications/web_app_utils.h"
+ #include "components/signin/public/base/signin_pref_names.h"
+ #include "components/signin/public/identity_manager/identity_manager.h"
+@@ -468,6 +469,11 @@ bool IsTrustedPopupWindowWithScheme(const BrowserWindowInterface* browser,
+ }
+ 
+ void ShowSettings(BrowserWindowInterface* browser) {
++  if (zentrix::UsesRing(browser)) {
++    FocusWebContents(browser);
++    ShowSingletonTabIgnorePathOverwriteNTP(browser, GURL(zentrix::kSettingsUrl));
++    return;
++  }
+   ShowSettingsSubPage(browser, std::string());
+ }
+ 
 diff --git a/chrome/browser/ui/color/BUILD.gn b/chrome/browser/ui/color/BUILD.gn
 index 9899d84..03eb1e7 100644
 --- a/chrome/browser/ui/color/BUILD.gn
@@ -161,10 +689,10 @@ index 721cb58..1b2f78b 100644
    }
 diff --git a/chrome/browser/ui/color/zentrix_color_mixer.cc b/chrome/browser/ui/color/zentrix_color_mixer.cc
 new file mode 100644
-index 0000000..675fe9a
+index 0000000..3c785d7
 --- /dev/null
 +++ b/chrome/browser/ui/color/zentrix_color_mixer.cc
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,108 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -193,6 +721,8 @@ index 0000000..675fe9a
 +      dark ? SkColorSetRGB(0xC9, 0xCF, 0xD7) : SkColorSetRGB(0x3F, 0x45, 0x4E);
 +  const SkColor dim =
 +      dark ? SkColorSetRGB(0x94, 0x9B, 0xA6) : SkColorSetRGB(0x62, 0x69, 0x73);
++  const SkColor rim =
++      dark ? SkColorSetRGB(0x6D, 0x74, 0x7E) : SkColorSetRGB(0x96, 0x9D, 0xA7);
 +  const SkColor fill =
 +      dark ? SkColorSetRGB(0x1B, 0x1E, 0x22) : SkColorSetRGB(0xEC, 0xEF, 0xF3);
 +
@@ -223,6 +753,7 @@ index 0000000..675fe9a
 +           kColorBookmarkBarBackground,
 +           kColorNewTabPageBackground,
 +           kColorInfoBarBackground,
++           ui::kColorMenuBackground,
 +           kColorInfoBarContentAreaSeparator}) {
 +    mixer[id] = {background};
 +  }
@@ -231,13 +762,16 @@ index 0000000..675fe9a
 +           kColorTabForegroundActiveFrameInactive,
 +           kColorToolbarButtonIconHovered,
 +           kColorToolbarText,
-+           kColorOmniboxText}) {
++           kColorOmniboxText,
++           ui::kColorMenuItemForegroundSelected}) {
 +    mixer[id] = {ink};
 +  }
 +  for (ui::ColorId id : std::initializer_list<ui::ColorId>{
 +           kColorTabForegroundInactiveHoverFrameActive,
 +           kColorTabForegroundInactiveHoverFrameInactive,
-+           kColorBookmarkBarForeground}) {
++           kColorBookmarkBarForeground,
++           ui::kColorMenuItemForeground,
++           ui::kColorMenuIcon}) {
 +    mixer[id] = {soft};
 +  }
 +  for (ui::ColorId id : std::initializer_list<ui::ColorId>{
@@ -248,14 +782,24 @@ index 0000000..675fe9a
 +           kColorToolbarButtonIcon,
 +           kColorOmniboxTextDimmed,
 +           kColorOmniboxResultsTextDimmed,
-+           kColorOmniboxResultsIcon}) {
++           kColorOmniboxResultsIcon,
++           ui::kColorMenuItemForegroundSecondary}) {
 +    mixer[id] = {dim};
 +  }
 +  for (ui::ColorId id : std::initializer_list<ui::ColorId>{
 +           kColorOmniboxResultsBackgroundHovered,
-+           kColorOmniboxResultsBackgroundSelected}) {
++           kColorOmniboxResultsBackgroundSelected,
++           ui::kColorMenuItemBackgroundSelected}) {
 +    mixer[id] = {fill};
 +  }
++  for (ui::ColorId id : std::initializer_list<ui::ColorId>{
++           ui::kColorMenuItemForegroundDisabled,
++           ui::kColorMenuIconDisabled,
++           ui::kColorBubbleBorder}) {
++    mixer[id] = {rim};
++  }
++  mixer[ui::kColorMenuSeparator] = {
++      dark ? SkColorSetRGB(0x24, 0x27, 0x2C) : SkColorSetRGB(0xDF, 0xE3, 0xE8)};
 +}
 diff --git a/chrome/browser/ui/color/zentrix_color_mixer.h b/chrome/browser/ui/color/zentrix_color_mixer.h
 new file mode 100644
@@ -282,6 +826,26 @@ index 0000000..c3a3e82
 +                          const ui::ColorProviderKey& key);
 +
 +#endif  // CHROME_BROWSER_UI_COLOR_ZENTRIX_COLOR_MIXER_H_
+diff --git a/chrome/browser/ui/incognito_allowed_url.cc b/chrome/browser/ui/incognito_allowed_url.cc
+index 90cbf26..7a05f8b 100644
+--- a/chrome/browser/ui/incognito_allowed_url.cc
++++ b/chrome/browser/ui/incognito_allowed_url.cc
+@@ -9,6 +9,7 @@
+ 
+ #include "build/build_config.h"
+ #include "chrome/browser/signin/signin_promo.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
+ #include "chrome/common/webui_url_constants.h"
+ #include "components/password_manager/content/common/web_ui_constants.h"
+ #include "components/signin/public/base/signin_metrics.h"
+@@ -45,6 +46,7 @@ bool IsHostAllowedInIncognito(const GURL& url) {
+   // chrome://settings.
+   return host != chrome::kChromeUIAppLauncherPageHost &&
+          host != chrome::kChromeUISettingsHost &&
++         host != zentrix::kSettingsHost &&
+ #if BUILDFLAG(IS_CHROMEOS)
+          host != ash::kChromeUIOSSettingsHost &&
+ #endif
 diff --git a/chrome/browser/ui/layout_constants.cc b/chrome/browser/ui/layout_constants.cc
 index 01c89d9..e1a9a6f 100644
 --- a/chrome/browser/ui/layout_constants.cc
@@ -445,10 +1009,175 @@ index 94d977b..8950ed1 100644
      PrefService* local_state = g_browser_process->local_state();
      if (!local_state ||
 diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
-index 7dcdbcf..10d15f7 100644
+index 7dcdbcf..d23825e 100644
 --- a/chrome/browser/ui/tabs/tab_menu_model.cc
 +++ b/chrome/browser/ui/tabs/tab_menu_model.cc
-@@ -647,34 +647,6 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -330,15 +330,69 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+   bool showing_vertical_tabs =
+       controller && controller->ShouldDisplayVerticalTabs();
+ 
+-  if (showing_vertical_tabs) {
+-    AddItemWithStringId(TabStripModel::CommandNewTabToRight,
+-                        IDS_TAB_CXMENU_NEWTABBELOW);
++  // The plain things first. The strip has a button for new tabs.
++  AddItemWithStringId(TabStripModel::CommandReload, IDS_TAB_CXMENU_RELOAD);
++  AddItemWithStringId(TabStripModel::CommandDuplicate,
++                      IDS_TAB_CXMENU_DUPLICATE);
++  SetElementIdentifierAt(GetItemCount() - 1, kDuplicateMenuItem);
++
++  bool will_pin = tab_strip_->WillContextMenuPin(context_tab);
++  AddItemWithStringId(
++      TabStripModel::CommandTogglePinned,
++      will_pin ? IDS_TAB_CXMENU_PIN_TAB : IDS_TAB_CXMENU_UNPIN_TAB);
++
++  if (features::IsMenuSimplificationEnabled()) {
++    SetIconForCommandId(
++        TabStripModel::CommandTogglePinned,
++        ui::ImageModel::FromVectorIcon(
++            will_pin ? features::IsRoundedIconsEnabled() ? views::kKeepIcon
++                                                         : views::kPinOldIcon
++            : features::IsRoundedIconsEnabled() ? views::kKeepFilledIcon
++                                                : views::kUnpinOldIcon,
++            ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
++  }
++
++  // When the menu targets a single split, "Mute sites" opens a submenu that can
++  // also mute the site in just one of the views.
++  const std::optional<split_tabs::SplitTabId> split =
++      context_tab_ptr->GetSplit();
++  const bool is_single_split =
++      split.has_value() && std::ranges::all_of(tabs, [&](tabs::TabHandle tab) {
++        tabs::TabInterface* t = tab.Get();
++        return t && t->GetSplit() == split;
++      });
++  // CommandToggleSiteMuted acts on every tab in a split, even when the split
++  // isn't selected.
++  const int num_mute_tabs =
++      is_single_split ? tab_strip_->GetSplitData(*split)->ListTabs().size()
++                      : num_tabs;
++  const bool will_mute = tab_strip_->WillContextMenuMuteSites(context_tab);
++  const std::u16string mute_label = l10n_util::GetPluralStringFUTF16(
++      will_mute ? IDS_TAB_CXMENU_SOUND_MUTE_SITE
++                : IDS_TAB_CXMENU_SOUND_UNMUTE_SITE,
++      num_mute_tabs);
++  if (is_single_split) {
++    split_mute_submenu_ = std::make_unique<SplitTabMuteMenuModel>(
++        tab_strip_, context_tab, *split);
++    AddSubMenu(TabStripModel::CommandToggleSiteMuted, mute_label,
++               split_mute_submenu_.get());
+   } else {
+-    AddItemWithStringId(TabStripModel::CommandNewTabToRight,
+-                        base::i18n::IsRTL() ? IDS_TAB_CXMENU_NEWTABTOLEFT
+-                                            : IDS_TAB_CXMENU_NEWTABTORIGHT);
++    AddItem(TabStripModel::CommandToggleSiteMuted, mute_label);
+   }
+-  SetElementIdentifierAt(GetItemCount() - 1, kAddNewTabAdjacentMenuItem);
++
++  if (features::IsMenuSimplificationEnabled()) {
++    SetIconForCommandId(
++        TabStripModel::CommandToggleSiteMuted,
++        ui::ImageModel::FromVectorIcon(
++            will_mute ? features::IsRoundedIconsEnabled()
++                            ? vector_icons::kVolumeOffIcon
++                            : vector_icons::kVolumeOffChromeRefreshOldIcon
++            : features::IsRoundedIconsEnabled()
++                ? vector_icons::kVolumeUpIcon
++                : vector_icons::kVolumeUpChromeRefreshOldIcon,
++            ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
++  }
++  AddSeparator(ui::NORMAL_SEPARATOR);
+ 
+   if (!context_tab_ptr->IsSplit()) {
+     if (tab_strip_->GetActiveTab()->IsSplit()) {
+@@ -510,72 +564,7 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+     }
+   }
+ 
+-  AddSeparator(ui::NORMAL_SEPARATOR);
+-  AddItemWithStringId(TabStripModel::CommandReload, IDS_TAB_CXMENU_RELOAD);
+-
+-  AddItemWithStringId(TabStripModel::CommandDuplicate,
+-                      IDS_TAB_CXMENU_DUPLICATE);
+-  SetElementIdentifierAt(GetItemCount() - 1, kDuplicateMenuItem);
+-
+-  bool will_pin = tab_strip_->WillContextMenuPin(context_tab);
+-  AddItemWithStringId(
+-      TabStripModel::CommandTogglePinned,
+-      will_pin ? IDS_TAB_CXMENU_PIN_TAB : IDS_TAB_CXMENU_UNPIN_TAB);
+-
+-  if (features::IsMenuSimplificationEnabled()) {
+-    SetIconForCommandId(
+-        TabStripModel::CommandTogglePinned,
+-        ui::ImageModel::FromVectorIcon(
+-            will_pin ? features::IsRoundedIconsEnabled() ? views::kKeepIcon
+-                                                         : views::kPinOldIcon
+-            : features::IsRoundedIconsEnabled() ? views::kKeepFilledIcon
+-                                                : views::kUnpinOldIcon,
+-            ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
+-  }
+-
+-  // When the menu targets a single split, "Mute sites" opens a submenu that can
+-  // also mute the site in just one of the views.
+-  const std::optional<split_tabs::SplitTabId> split =
+-      context_tab_ptr->GetSplit();
+-  const bool is_single_split =
+-      split.has_value() && std::ranges::all_of(tabs, [&](tabs::TabHandle tab) {
+-        tabs::TabInterface* t = tab.Get();
+-        return t && t->GetSplit() == split;
+-      });
+-  // CommandToggleSiteMuted acts on every tab in a split, even when the split
+-  // isn't selected.
+-  const int num_mute_tabs =
+-      is_single_split ? tab_strip_->GetSplitData(*split)->ListTabs().size()
+-                      : num_tabs;
+-  const bool will_mute = tab_strip_->WillContextMenuMuteSites(context_tab);
+-  const std::u16string mute_label = l10n_util::GetPluralStringFUTF16(
+-      will_mute ? IDS_TAB_CXMENU_SOUND_MUTE_SITE
+-                : IDS_TAB_CXMENU_SOUND_UNMUTE_SITE,
+-      num_mute_tabs);
+-  if (is_single_split) {
+-    split_mute_submenu_ = std::make_unique<SplitTabMuteMenuModel>(
+-        tab_strip_, context_tab, *split);
+-    AddSubMenu(TabStripModel::CommandToggleSiteMuted, mute_label,
+-               split_mute_submenu_.get());
+-  } else {
+-    AddItem(TabStripModel::CommandToggleSiteMuted, mute_label);
+-  }
+-
+-  if (features::IsMenuSimplificationEnabled()) {
+-    SetIconForCommandId(
+-        TabStripModel::CommandToggleSiteMuted,
+-        ui::ImageModel::FromVectorIcon(
+-            will_mute ? features::IsRoundedIconsEnabled()
+-                            ? vector_icons::kVolumeOffIcon
+-                            : vector_icons::kVolumeOffChromeRefreshOldIcon
+-            : features::IsRoundedIconsEnabled()
+-                ? vector_icons::kVolumeUpIcon
+-                : vector_icons::kVolumeUpChromeRefreshOldIcon,
+-            ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
+-  }
+-
+-  const bool show_glic_items =
+-      glic::GlicEnabling::IsReadyForProfile(tab_strip_->profile());
++  const bool show_glic_items = false;
+   const bool show_ai_mode_share = tab_strip_->IsContextMenuCommandEnabled(
+       context_tab, TabStripModel::CommandAiModeShare);
+   const bool show_ai_mode_unshare = tab_strip_->IsContextMenuCommandEnabled(
+@@ -596,11 +585,10 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+     glic_displayed = true;
+   }
+ 
+-  const bool display_read_later = tab_strip_->delegate()->SupportsReadLater();
++  const bool display_read_later = false;
+   const bool display_copy_links =
+       base::FeatureList::IsEnabled(features::kTabCopyLinks);
+-  const bool display_send_to_self =
+-      send_tab_to_self::ShouldDisplayEntryPoint(context_tab_ptr->GetContents());
++  const bool display_send_to_self = false;
+ 
+   if ((display_read_later || display_copy_links || display_send_to_self) &&
+       !glic_displayed) {
+@@ -647,34 +635,6 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
      BuildSendTabToSelfItem(context_tab, tabs);
    }
  
@@ -612,10 +1341,10 @@ index cbc88d3..3c31187 100644
    // We need to redraw the ring constantly while the scanning animation is
    // running.
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index c5d86ed..4019804 100644
+index c5d86ed..8449a27 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -756,7 +756,22 @@ source_set("browser_view_header") {
+@@ -756,7 +756,27 @@ source_set("browser_view_header") {
  }
  
  source_set("browser_view") {
@@ -632,6 +1361,11 @@ index c5d86ed..4019804 100644
 +    "../zentrix/zentrix_overlay.h",
 +    "../zentrix/zentrix_paint.cc",
 +    "../zentrix/zentrix_paint.h",
++    "../zentrix/zentrix_settings_page.h",
++    "../zentrix/zentrix_settings_ui.cc",
++    "../zentrix/zentrix_settings_ui.h",
++    "../zentrix/zentrix_site_light.cc",
++    "../zentrix/zentrix_site_light.h",
 +    "../zentrix/zentrix_spring.h",
 +    "../zentrix/zentrix_style.h",
 +    "browser_view.cc",
@@ -1138,15 +1872,32 @@ index f2efc92..506cbc8 100644
      widget_bounds.Inset(
          -RoundedOmniboxResultsFrame::GetLocationBarAlignmentInsets());
 diff --git a/chrome/browser/ui/views/omnibox/omnibox_popup_view_views.cc b/chrome/browser/ui/views/omnibox/omnibox_popup_view_views.cc
-index 9068bee..b702d9c 100644
+index 9068bee..127a9c8 100644
 --- a/chrome/browser/ui/views/omnibox/omnibox_popup_view_views.cc
 +++ b/chrome/browser/ui/views/omnibox/omnibox_popup_view_views.cc
-@@ -763,6 +763,8 @@ gfx::Rect OmniboxPopupViewViews::GetTargetBounds() const {
+@@ -33,6 +33,7 @@
+ #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
+ #include "chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.h"
+ #include "chrome/browser/ui/views/theme_copying_widget.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
+ #include "components/omnibox/common/omnibox_feature_configs.h"
+ #include "components/omnibox/common/omnibox_metrics_utils.h"
+ #include "components/viz/common/frame_timing_details.h"
+@@ -763,6 +764,17 @@ gfx::Rect OmniboxPopupViewViews::GetTargetBounds() const {
    content_rect.Inset(
        -RoundedOmniboxResultsFrame::GetLocationBarAlignmentInsets());
    content_rect.set_height(popup_height);
-+  content_rect.Offset(0, RoundedOmniboxResultsFrame::GetDrop(
-+                             content_rect, location_bar_view_->GetWidget()));
++  const int drop = RoundedOmniboxResultsFrame::GetDrop(
++      content_rect, location_bar_view_->GetWidget());
++  if (zentrix::UsesRing(location_bar_view_->browser())) {
++    // As wide as the whole unfolded ring, not only the address in it. The one
++    // in the middle of a new tab is a little wider than its controls.
++    gfx::Rect line = location_bar_view_->parent()->GetBoundsInScreen();
++    line.Outset(gfx::Outsets::VH(0, drop));
++    content_rect.set_x(line.x());
++    content_rect.set_width(line.width());
++  }
++  content_rect.Offset(0, drop);
  
    if (omnibox::IsWebUIOmniboxPopupEnabled() &&
        !location_bar_view_->is_full_webui_omnibox() &&
@@ -1253,6 +2004,33 @@ index 0b17f38..50ba20a 100644
    // Returns the blur region taken up by the Omnibox popup shadows.
    static gfx::Insets GetShadowInsets();
  
+diff --git a/chrome/browser/ui/views/profiles/profile_menu_coordinator.cc b/chrome/browser/ui/views/profiles/profile_menu_coordinator.cc
+index dc2cda8..7b97b97 100644
+--- a/chrome/browser/ui/views/profiles/profile_menu_coordinator.cc
++++ b/chrome/browser/ui/views/profiles/profile_menu_coordinator.cc
+@@ -30,6 +30,7 @@
+ 
+ #if !BUILDFLAG(IS_CHROMEOS)
+ #include "chrome/browser/ui/views/profiles/profile_menu_view.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
+ #endif  // !BUILDFLAG(IS_CHROMEOS)
+ 
+ ProfileMenuCoordinator::~ProfileMenuCoordinator() {
+@@ -179,6 +180,14 @@ void ProfileMenuCoordinator::ShowBubble(
+   bubble->SetProperty(views::kElementIdentifierKey,
+                       kToolbarAvatarBubbleElementId);
+ 
++  if (zentrix::UsesRing(GetBrowser()) && anchor.GetIfView() &&
++      anchor.GetIfView()->GetProperty(views::kViewIgnoredByLayoutKey)) {
++    // The bubble hangs from the ring, which is big only on a new tab.
++    bubble->SetArrow(anchor.GetIfView()->width() > 60
++                         ? views::BubbleBorder::TOP_CENTER
++                         : views::BubbleBorder::TOP_LEFT);
++  }
++
+   auto* bubble_ptr = bubble.get();
+   CHECK_EQ(nullptr, bubble_tracker_.view(), base::NotFatalUntil::M162);
+   bubble_tracker_.SetView(bubble_ptr);
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
 index 4ca301b..5a10654 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
@@ -1370,8 +2148,24 @@ index 88f2b39..5ff9162 100644
    is_discarded_ = discarded;
    bool show_discard_indicator =
        is_discarded_ && discard_ring_treatment_enabled_;
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_controller.cc b/chrome/browser/ui/views/toolbar/toolbar_controller.cc
+index 4eea896..c2f9f25 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_controller.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_controller.cc
+@@ -537,6 +537,11 @@ bool ToolbarController::IsOverflowed(
+             // If the element is on the toolbar, it's being handled by Views, so
+             // check the state of the Views element.
+             if (toolbar_element) {
++              // The profile button that is out of the line has no place there.
++              if (toolbar_element->GetProperty(
++                      views::kViewIgnoredByLayoutKey)) {
++                return false;
++              }
+               const views::FlexLayout* const flex_layout =
+                   static_cast<views::FlexLayout*>(
+                       toolbar_container_view_->GetLayoutManager());
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-index 6c8c3d3..da2a4fe 100644
+index 6c8c3d3..e481fd1 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 @@ -115,6 +115,7 @@
@@ -1410,7 +2204,56 @@ index 6c8c3d3..da2a4fe 100644
    InitLayout();
  
    for (auto* button : std::array<views::Button*, 5>{back_, forward_, reload_,
-@@ -1787,6 +1802,10 @@ void ToolbarView::LayoutCommon() {
+@@ -1577,6 +1592,48 @@ void ToolbarView::Layout(PassKey) {
+   // Call super implementation to ensure layout manager and child layouts
+   // happen.
+   LayoutSuperclass<AccessiblePaneView>(this);
++  if (avatar_ && avatar_->GetProperty(views::kViewIgnoredByLayoutKey)) {
++    avatar_->SetBoundsRect(ring_);
++  }
++}
++
++void ToolbarView::SetRing(bool on_new_tab,
++                          bool unfolded,
++                          const gfx::Rect& ring) {
++  if (ring_ != ring) {
++    ring_ = ring;
++    InvalidateLayout();
++  }
++  if (avatar_) {
++    // In the unfolded line of a private window the button is its sign.
++    const bool behind = on_new_tab || !unfolded ||
++                        !browser_->GetProfile()->IsOffTheRecord();
++    if (behind != avatar_->GetProperty(views::kViewIgnoredByLayoutKey)) {
++      avatar_->SetProperty(views::kViewIgnoredByLayoutKey, behind);
++      // The layout may have hidden it for lack of room.
++      avatar_->SetVisible(AvatarToolbarButtonInterface::CanShowForProfile(
++          browser_->GetProfile()));
++      avatar_->SetCanProcessEventsWithinSubtree(!behind);
++      avatar_->SetFocusBehavior(behind ? FocusBehavior::NEVER
++                                       : FocusBehavior::ACCESSIBLE_ONLY);
++      if (!avatar_->layer()) {
++        avatar_->SetPaintToLayer();
++        avatar_->layer()->SetFillsBoundsOpaquely(false);
++      }
++      avatar_->layer()->SetOpacity(behind ? 0 : 1);
++      InvalidateLayout();
++    }
++  }
++  if (on_new_tab_ != on_new_tab) {
++    on_new_tab_ = on_new_tab;
++    if (back_) {
++      back_->SetVisible(!on_new_tab_);
++    }
++    if (forward_) {
++      SetForwardButtonVisibility(show_forward_button_.GetValue());
++    }
++    InvalidateLayout();
++  }
+ }
+ 
+ void ToolbarView::OnThemeChanged() {
+@@ -1787,6 +1844,10 @@ void ToolbarView::LayoutCommon() {
    gfx::Insets interior_margin =
        GetLayoutInsets(LayoutInset::TOOLBAR_INTERIOR_MARGIN);
  
@@ -1421,7 +2264,7 @@ index 6c8c3d3..da2a4fe 100644
    if (app_menu_button_) {
      const bool expanded = app_menu_button_->IsLabelPresentAndVisible();
      if (expanded) {
-@@ -1987,6 +2006,16 @@ gfx::Rect ToolbarView::GetFindBarBoundingBox(int contents_bottom) {
+@@ -1987,6 +2048,16 @@ gfx::Rect ToolbarView::GetFindBarBoundingBox(int contents_bottom) {
      return gfx::Rect();
    }
  
@@ -1438,9 +2281,44 @@ index 6c8c3d3..da2a4fe 100644
    gfx::Rect bounds = views::View::ConvertRectFromScreen(
        GetWidget()->GetRootView(), location_bar_->BoundsInScreen());
    return gfx::Rect(bounds.x(), bounds.bottom(), bounds.width(),
+@@ -2156,7 +2227,7 @@ void ToolbarView::SetForwardButtonVisibility(bool visible) {
+   if (features::IsWebUIBackForwardButtonEnabled()) {
+     toolbar_webview_->SetForwardVisible(visible);
+   } else {
+-    forward_->SetVisible(visible);
++    forward_->SetVisible(visible && !on_new_tab_);
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.h b/chrome/browser/ui/views/toolbar/toolbar_view.h
+index 53351cb..e6a0c59 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.h
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
+@@ -155,6 +155,12 @@ class ToolbarView : public views::AccessiblePaneView,
+   // Returns true if the app menu is focused.
+   bool GetAppMenuFocused() const;
+ 
++  // For windows with the ring. A new tab has nothing to go back or forward to,
++  // so its line has no such buttons. `ring` is where the folded ring is, in
++  // the coordinates of this view: the profile button hides behind it, because
++  // the menu of the ring opens profiles, and their bubble needs an anchor.
++  void SetRing(bool on_new_tab, bool unfolded, const gfx::Rect& ring);
++
+   WebUIToolbarWebView* GetWebUIToolbarViewForTesting() override;
+ 
+   OverflowButton* overflow_button() { return overflow_button_; }
+@@ -421,6 +427,8 @@ class ToolbarView : public views::AccessiblePaneView,
+   // `toolbar_webview_->GetPinnedActionsContainer()`.
+   raw_ptr<PinnedToolbarActions> pinned_toolbar_actions_ = nullptr;
+   raw_ptr<AvatarToolbarButton> avatar_ = nullptr;
++  bool on_new_tab_ = false;
++  gfx::Rect ring_;
+   raw_ptr<MediaToolbarButton> media_button_ = nullptr;
+   raw_ptr<BrowserAppMenuButton> app_menu_button_ = nullptr;
+ 
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_downloads.cc b/chrome/browser/ui/views/zentrix/zentrix_downloads.cc
 new file mode 100644
-index 0000000..1b48e10
+index 0000000..1e3c3cc
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_downloads.cc
 @@ -0,0 +1,258 @@
@@ -1575,7 +2453,7 @@ index 0000000..1b48e10
 +  if (!certain_) {
 +    // Nobody knows how much is left, so light just runs around.
 +    sweep = 86;
-+    if (!gfx::Animation::PrefersReducedMotion()) {
++    if (!IsCalm()) {
 +      start += std::fmod(
 +          (base::TimeTicks::Now() - started_).InSecondsF() / kTurnSeconds * 360,
 +          360);
@@ -1627,7 +2505,7 @@ index 0000000..1b48e10
 +    }
 +  }
 +  if (!certain_ && shown_.target > 0 && !under_line_ &&
-+      !gfx::Animation::PrefersReducedMotion()) {
++      !IsCalm()) {
 +    moving = true;
 +  }
 +  if (!moving) {
@@ -1645,7 +2523,7 @@ index 0000000..1b48e10
 +}
 +
 +void DownloadsView::Flash() {
-+  if (!gfx::Animation::PrefersReducedMotion()) {
++  if (!IsCalm()) {
 +    flash_since_ = base::TimeTicks::Now();
 +  }
 +  Animate();
@@ -1657,7 +2535,7 @@ index 0000000..1b48e10
 +}
 +
 +void DownloadsView::Animate() {
-+  if (gfx::Animation::PrefersReducedMotion() || !GetWidget() ||
++  if (IsCalm() || !GetWidget() ||
 +      !GetWidget()->IsVisible()) {
 +    shown_.Snap();
 +    progress_.Snap();
@@ -2108,10 +2986,10 @@ index 0000000..cbdde57
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_FAVORITES_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_features.h b/chrome/browser/ui/views/zentrix/zentrix_features.h
 new file mode 100644
-index 0000000..ddb8039
+index 0000000..8463cb6
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_features.h
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,36 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2126,6 +3004,19 @@ index 0000000..ddb8039
 +// The person has found the menu, so the new tab doesn't explain it any more.
 +inline constexpr char kMenuHintSeenPref[] = "zentrix.menu_hint_seen";
 +
++// How the interface looks, the same for all profiles, so these are in the
++// local state.
++// From 0 to kMaxGlow, 1 is the usual light.
++inline constexpr char kGlowPref[] = "zentrix.glow";
++inline constexpr double kMaxGlow = 1.6;
++inline constexpr char kMotionPref[] = "zentrix.motion";
++inline constexpr char kSiteLightPref[] = "zentrix.site_light";
++inline constexpr char kFavoritesPref[] = "zentrix.favorites_under_line";
++
++// The page with the settings, chrome://zentrix.
++inline constexpr char kSettingsHost[] = "zentrix";
++inline constexpr char kSettingsUrl[] = "chrome://zentrix/";
++
 +// Whether windows of `browser` have the ring instead of the toolbar. Popups,
 +// web apps and developer tools keep the usual compact address bar.
 +inline bool UsesRing(const BrowserWindowInterface* browser) {
@@ -2137,10 +3028,10 @@ index 0000000..ddb8039
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_FEATURES_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.cc b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
 new file mode 100644
-index 0000000..3133f44
+index 0000000..725731a
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
-@@ -0,0 +1,525 @@
+@@ -0,0 +1,528 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2198,7 +3089,7 @@ index 0000000..3133f44
 +
 +constexpr float kDiscEdge = 2.f;
 +constexpr float kDiscGlow = 26.f;
-+constexpr int kDiscMargin = 46;
++constexpr int kDiscMargin = 60;
 +constexpr int kItemSize = 44;
 +constexpr int kItemLabelGap = 10;
 +constexpr int kItemEndPadding = 12;
@@ -2225,6 +3116,9 @@ index 0000000..3133f44
 +     "M9 2.5v9M5.5 8.2L9 11.7l3.5-3.5M3 15h12"},
 +    {IDC_SHOW_BOOKMARK_MANAGER, u"Закладки", u"Bookmarks",
 +     "M5 2.5h8v13l-4-3.2-4 3.2z"},
++    {IDC_SHOW_AVATAR_MENU, u"Профиль", u"Profile",
++     "M5.8 6a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0 -6.4 0"
++     "M2.8 15.5a6.2 5.2 0 0 1 12.4 0"},
 +    {IDC_OPTIONS, u"Настройки", u"Settings",
 +     "M2.5 5.5h6M12.5 5.5h3M2.5 12.5h3M9.5 12.5h6"
 +     "M8.5 5.5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"
@@ -2274,7 +3168,7 @@ index 0000000..3133f44
 +    const int height = kItemSize + 2 * kPadding;
 +    if (label_below_) {
 +      return gfx::Size(std::max(kItemSize, label_width_ + 4) + 2 * kPadding,
-+                       height + kLabelBelowGap + kLabelBelowHeight - kPadding / 2);
++                       height + kLabelBelowGap + kLabelBelowHeight - kPadding + 7);
 +    }
 +    return gfx::Size(GetSideWidth(), height);
 +  }
@@ -2292,7 +3186,7 @@ index 0000000..3133f44
 +  }
 +
 +  // Room around the circle for its glow.
-+  static constexpr int kPadding = 14;
++  static constexpr int kPadding = 22;
 +
 +  // views::Button:
 +  void PaintButtonContents(gfx::Canvas* canvas) override {
@@ -2300,7 +3194,7 @@ index 0000000..3133f44
 +                     GetState() == STATE_PRESSED || HasFocus();
 +    const int left = GetCircleCenter().x() - kItemSize / 2;
 +    const gfx::RectF circle(left, kPadding, kItemSize, kItemSize);
-+    PaintRing(canvas, circle, 1.6f, lit ? 18.f : 0.01f, 1.f, palette_);
++    PaintRing(canvas, circle, lit ? 2.6f : 1.6f, lit ? 18.f : 0.01f, 1.f, palette_);
 +
 +    {
 +      gfx::ScopedCanvas scoped(canvas);
@@ -2382,7 +3276,7 @@ index 0000000..3133f44
 +  }
 +
 +  void Open() {
-+    if (gfx::Animation::PrefersReducedMotion()) {
++    if (IsCalm()) {
 +      progress_ = 1;
 +      ApplyFrame();
 +      return;
@@ -2392,7 +3286,7 @@ index 0000000..3133f44
 +
 +  void Close(base::OnceClosure closed) {
 +    closed_ = std::move(closed);
-+    if (gfx::Animation::PrefersReducedMotion()) {
++    if (IsCalm()) {
 +      std::move(closed_).Run();
 +      return;
 +    }
@@ -2668,7 +3562,7 @@ index 0000000..3133f44
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.h b/chrome/browser/ui/views/zentrix/zentrix_menu.h
 new file mode 100644
-index 0000000..6bdd519
+index 0000000..25c7f24
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_menu.h
 @@ -0,0 +1,89 @@
@@ -2711,12 +3605,12 @@ index 0000000..6bdd519
 +  // From the ring to the middle of each item's circle.
 +  float item_distance;
 +  // Where the items are, in degrees clockwise from the right.
-+  std::array<float, 4> angles;
++  std::array<float, 5> angles;
 +  bool labels_below;
 +};
 +
 +// The arc that the ring opens into on a right click: history, downloads,
-+// bookmarks and settings. It has a window of its own because the page under it
++// bookmarks, profiles and settings. It has a window of its own because the page under it
 +// would get the mouse otherwise.
 +class Menu : public views::WidgetObserver {
 + public:
@@ -2763,10 +3657,10 @@ index 0000000..6bdd519
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.cc b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
 new file mode 100644
-index 0000000..87e7b0b
+index 0000000..deb142a
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
-@@ -0,0 +1,1084 @@
+@@ -0,0 +1,1133 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2809,6 +3703,7 @@ index 0000000..87e7b0b
 +#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_menu.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_paint.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_site_light.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
 +#include "chrome/common/webui_url_constants.h"
 +#include "components/prefs/pref_service.h"
@@ -2849,7 +3744,7 @@ index 0000000..87e7b0b
 +namespace {
 +
 +// Room around the line for its glow.
-+constexpr int kGlowMargin = 44;
++constexpr int kGlowMargin = 72;
 +// The strip of light under the open tab.
 +constexpr int kLightHeight = 24;
 +constexpr float kLightLineTop = 10.f;
@@ -3003,8 +3898,7 @@ index 0000000..87e7b0b
 +
 +  // views::View:
 +  void OnPaint(gfx::Canvas* canvas) override {
-+    const Palette palette =
-+        GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
++    const Palette palette = overlay_->GetSitePalette();
 +    const gfx::RectF rect = ToLocal(overlay_->GetRingRect());
 +    const float busy = overlay_->busy_.value;
 +    PaintRing(canvas, rect, std::max(1.f, overlay_->edge_.value),
@@ -3016,7 +3910,7 @@ index 0000000..87e7b0b
 +    // Light runs around the ring while the page loads.
 +    const base::TimeDelta elapsed =
 +        base::TimeTicks::Now() - overlay_->loading_since_;
-+    const double turns = gfx::Animation::PrefersReducedMotion()
++    const double turns = IsCalm()
 +                             ? 0
 +                             : elapsed.InSecondsF() / kTurnSeconds;
 +    gfx::RectF path = rect;
@@ -3112,13 +4006,12 @@ index 0000000..87e7b0b
 +    if (right - left < 4) {
 +      return;
 +    }
-+    const Palette palette =
-+        GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
++    const Palette palette = overlay_->GetSitePalette();
 +    const float middle = (left + right) / 2;
 +    const float half = (right - left) / 2;
 +
 +    SkColor4f glow = SkColor4f::FromColor(palette.glow);
-+    glow.fA = .55f;
++    glow.fA = .55f * GetGlowPower();
 +    SkColor4f clear = glow;
 +    clear.fA = 0;
 +    const SkColor4f glow_colors[] = {glow, clear};
@@ -3221,6 +4114,15 @@ index 0000000..87e7b0b
 +  toolbar_->SetPaintToLayer();
 +  toolbar_->layer()->SetFillsBoundsOpaquely(false);
 +
++  site_light_ = std::make_unique<SiteLight>(
++      base::BindRepeating(&Overlay::Repaint, base::Unretained(this)));
++  look_.Init(g_browser_process->local_state());
++  for (const char* pref :
++       {kGlowPref, kMotionPref, kSiteLightPref, kFavoritesPref}) {
++    look_.Add(pref, base::BindRepeating(&Overlay::OnLookChanged,
++                                        base::Unretained(this)));
++  }
++
 +  for (Spring* spring : {&center_x_, &center_y_, &width_, &height_}) {
 +    spring->damping_ratio = .86f;
 +  }
@@ -3230,12 +4132,39 @@ index 0000000..87e7b0b
 +}
 +
 +Overlay::~Overlay() {
++  look_.RemoveAll();
++  site_light_->Watch(nullptr);
 +  // The menu calls back when it closes.
 +  weak_factory_.InvalidateWeakPtrs();
 +  menu_.reset();
 +  breathing_.Stop();
 +  SetInertPage(nullptr);
 +  animation_.Stop();
++}
++
++void Overlay::OnLookChanged() {
++  UpdateSiteLight();
++  UpdateFavorites();
++  UpdateBreathing();
++  Animate();
++  Repaint();
++}
++
++void Overlay::UpdateSiteLight() {
++  const bool wanted = look_.prefs()->GetBoolean(kSiteLightPref) && !home_;
++  site_light_->Watch(wanted ? browser_view_->GetActiveWebContents() : nullptr);
++}
++
++void Overlay::Repaint() {
++  ring_->SchedulePaint();
++  light_->SchedulePaint();
++}
++
++Palette Overlay::GetSitePalette() const {
++  const Palette palette =
++      GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
++  const std::optional<SkColor> color = site_light_->color();
++  return color ? TintPalette(palette, *color) : palette;
 +}
 +
 +void Overlay::OnFocusChanged(views::View* focused) {
@@ -3301,6 +4230,7 @@ index 0000000..87e7b0b
 +  if (open_ != open) {
 +    open_ = open;
 +    downloads_->SetUnderLine(open_ && !home_);
++    PlaceProfile();
 +    UpdateToolbar();
 +    UpdateTargets();
 +    UpdateScrim();
@@ -3439,6 +4369,7 @@ index 0000000..87e7b0b
 +    UpdateToolbar();
 +    UpdateFavorites();
 +  }
++  UpdateSiteLight();
 +  UpdateInertPage();
 +  UpdateBreathing();
 +}
@@ -3469,7 +4400,8 @@ index 0000000..87e7b0b
 +
 +void Overlay::UpdateFavorites() {
 +  const gfx::Rect line = GetLineBounds();
-+  bool shown = open_ && !favorites_->IsEmpty();
++  bool shown = open_ && !favorites_->IsEmpty() &&
++               look_.prefs()->GetBoolean(kFavoritesPref);
 +  if (shown) {
 +    // The suggestions take this place as soon as something is typed.
 +    shown = home_ ? !HasTypedText()
@@ -3490,7 +4422,7 @@ index 0000000..87e7b0b
 +void Overlay::UpdateBreathing() {
 +  const bool breathes = home_ && !open_ && !menu_ && GetWidget() &&
 +                        GetWidget()->IsActive() &&
-+                        !gfx::Animation::PrefersReducedMotion();
++                        !IsCalm();
 +  if (breathes && !breathing_.IsRunning()) {
 +    breathing_.Start(FROM_HERE, kBreathStep,
 +                     base::BindRepeating(&Overlay::Breathe,
@@ -3574,15 +4506,14 @@ index 0000000..87e7b0b
 +  MenuShape shape;
 +  if (home_) {
 +    shape = {GetHomeCenter(), kHomeRingSize, kHomeRingEdge, kHomeRingGlow,
-+             250.f, 165.f, {157.f, 113.f, 67.f, 23.f}, true};
++             250.f, 165.f, {172.f, 131.f, 90.f, 49.f, 8.f}, true};
 +  } else {
 +    shape = {gfx::PointF(kRingCenterX, kRingCenterY), kRingSize, kRingEdge,
-+             kRingGlow, 334.f, 216.f, {3.f, 28.f, 53.f, 84.f}, false};
++             kRingGlow, 376.f, 250.f, {2.f, 20.f, 38.f, 56.f, 84.f}, false};
 +  }
 +  menu_ = std::make_unique<Menu>(
 +      GetWidget(), GetBoundsInScreen(),
-+      GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive)),
-+      shape, from_keyboard,
++      GetSitePalette(), shape, from_keyboard,
 +      base::BindRepeating(run_command, weak_factory_.GetWeakPtr()),
 +      base::BindOnce(on_closed, weak_factory_.GetWeakPtr()));
 +  UpdateScrim();
@@ -3671,7 +4602,7 @@ index 0000000..87e7b0b
 +    light_->SchedulePaint();
 +  }
 +  const bool spinning =
-+      busy_.target > 0 && !gfx::Animation::PrefersReducedMotion();
++      busy_.target > 0 && !IsCalm();
 +  if (!moving && !light_moving && !spinning) {
 +    animation_.Stop();
 +  }
@@ -3713,6 +4644,18 @@ index 0000000..87e7b0b
 +  }
 +  inside.Offset(-area.OffsetFromOrigin());
 +  toolbar_->SetBoundsRect(inside);
++
++  PlaceProfile();
++}
++
++void Overlay::PlaceProfile() {
++  const float size = home_ ? kHomeRingSize : kRingSize;
++  gfx::RectF folded(
++      home_ ? GetHomeCenter() : gfx::PointF(kRingCenterX, kRingCenterY),
++      gfx::SizeF());
++  folded.Outset(size / 2);
++  folded.Offset(-(ring_->x() + toolbar_->x()), -(ring_->y() + toolbar_->y()));
++  toolbar_->SetRing(home_, open_, gfx::ToEnclosingRect(folded));
 +}
 +
 +gfx::Rect Overlay::GetLineBounds() const {
@@ -3793,7 +4736,7 @@ index 0000000..87e7b0b
 +void Overlay::UpdateScrim() {
 +  const bool shown = (open_ || menu_) && !covered_;
 +  ui::ScopedLayerAnimationSettings settings(scrim_->layer()->GetAnimator());
-+  settings.SetTransitionDuration(gfx::Animation::PrefersReducedMotion()
++  settings.SetTransitionDuration(IsCalm()
 +                                     ? base::TimeDelta()
 +                                     : kScrimFade);
 +  settings.SetPreemptionStrategy(
@@ -3827,7 +4770,7 @@ index 0000000..87e7b0b
 +  if (!placed_) {
 +    return;
 +  }
-+  if (gfx::Animation::PrefersReducedMotion()) {
++  if (IsCalm()) {
 +    SnapAll();
 +    return;
 +  }
@@ -3853,10 +4796,10 @@ index 0000000..87e7b0b
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.h b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
 new file mode 100644
-index 0000000..e0f9010
+index 0000000..136d62e
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,185 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3872,6 +4815,8 @@ index 0000000..e0f9010
 +#include "base/time/time.h"
 +#include "base/timer/timer.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_spring.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
++#include "components/prefs/pref_change_registrar.h"
 +#include "ui/base/metadata/metadata_header_macros.h"
 +#include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 +#include "ui/gfx/animation/linear_animation.h"
@@ -3892,6 +4837,7 @@ index 0000000..e0f9010
 +class DownloadsView;
 +class FavoritesView;
 +class Menu;
++class SiteLight;
 +
 +// The layer of the Zentrix interface over the whole browser window: the ring
 +// that unfolds into the address line, the strip of light under the open tab
@@ -3960,6 +4906,12 @@ index 0000000..e0f9010
 +  void UpdateInertPage();
 +  void OnAddressEdited();
 +  void UpdateFavorites();
++  // Something in the settings has changed.
++  void OnLookChanged();
++  void UpdateSiteLight();
++  void Repaint();
++  // The usual colors, or the ones of the open site.
++  Palette GetSitePalette() const;
 +  void OpenFavorite(const GURL& url,
 +                    ui::mojom::WindowOpenDisposition disposition);
 +  void OnDownloadsSpaceChanged(int space);
@@ -3970,6 +4922,8 @@ index 0000000..e0f9010
 +  gfx::PointF GetHomeCenter() const;
 +  // Moves the view with the ring and the toolbar to where they are needed.
 +  void PlaceRingView();
++  // Keeps the hidden profile button behind the ring, see ToolbarView.
++  void PlaceProfile();
 +  gfx::Rect GetLineBounds() const;
 +  gfx::RectF GetRingRect() const;
 +  void UpdateTargets();
@@ -4012,6 +4966,9 @@ index 0000000..e0f9010
 +  Spring busy_;
 +  Spring light_left_, light_right_;
 +
++  PrefChangeRegistrar look_;
++  std::unique_ptr<SiteLight> site_light_;
++
 +  base::TimeTicks last_frame_;
 +  base::TimeTicks loading_since_;
 +  gfx::LinearAnimation animation_;
@@ -4030,10 +4987,10 @@ index 0000000..e0f9010
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_OVERLAY_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_paint.cc b/chrome/browser/ui/views/zentrix/zentrix_paint.cc
 new file mode 100644
-index 0000000..698b3ad
+index 0000000..c5f413b
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_paint.cc
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,103 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -4044,7 +5001,11 @@ index 0000000..698b3ad
 +
 +#include "cc/paint/draw_looper.h"
 +#include "cc/paint/paint_flags.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
++#include "components/prefs/pref_service.h"
 +#include "third_party/skia/include/core/SkRRect.h"
++#include "ui/gfx/animation/animation.h"
 +#include "ui/gfx/canvas.h"
 +#include "ui/gfx/geometry/skia_conversions.h"
 +#include "ui/gfx/scoped_canvas.h"
@@ -4064,6 +5025,17 @@ index 0000000..698b3ad
 +
 +}  // namespace
 +
++float GetGlowPower() {
++  const PrefService* prefs = g_browser_process->local_state();
++  return prefs ? std::clamp(prefs->GetDouble(kGlowPref), 0.0, kMaxGlow) : 1.f;
++}
++
++bool IsCalm() {
++  const PrefService* prefs = g_browser_process->local_state();
++  return (prefs && !prefs->GetBoolean(kMotionPref)) ||
++         gfx::Animation::PrefersReducedMotion();
++}
++
 +void PaintRing(gfx::Canvas* canvas,
 +               const gfx::RectF& bounds,
 +               float edge,
@@ -4071,18 +5043,24 @@ index 0000000..698b3ad
 +               float edge_opacity,
 +               const Palette& palette,
 +               float glow_opacity) {
++  glow *= GetGlowPower();
 +  const float radius = std::min(bounds.width(), bounds.height()) / 2;
 +  const SkRRect outline =
 +      SkRRect::MakeRectXY(gfx::RectFToSkRect(bounds), radius, radius);
 +
-+  // The light around the ring.
-+  cc::PaintFlags flags;
-+  flags.setAntiAlias(true);
-+  flags.setColor(SkColors::kBlack);
-+  flags.setLooper(GlowLooper(glow / 2, palette.glow, .75f * edge_opacity * glow_opacity));
-+  SkRRect spread = outline;
-+  spread.outset(glow * .12f, glow * .12f);
-+  canvas->sk_canvas()->drawRRect(spread, flags);
++  // A shadow without any blur would be a hard edge.
++  const bool glows = glow >= .5f;
++  if (glows) {
++    // The light around the ring.
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(SkColors::kBlack);
++    flags.setLooper(GlowLooper(glow / 2, palette.glow,
++                               .75f * edge_opacity * glow_opacity));
++    SkRRect spread = outline;
++    spread.outset(glow * .12f, glow * .12f);
++    canvas->sk_canvas()->drawRRect(spread, flags);
++  }
 +
 +  cc::PaintFlags fill;
 +  fill.setAntiAlias(true);
@@ -4091,7 +5069,7 @@ index 0000000..698b3ad
 +
 +  SkRRect middle = outline;
 +  middle.inset(edge / 2, edge / 2);
-+  {
++  if (glows) {
 +    // The same light inside it.
 +    gfx::ScopedCanvas scoped(canvas);
 +    canvas->sk_canvas()->clipRRect(outline, SkClipOp::kIntersect,
@@ -4118,10 +5096,10 @@ index 0000000..698b3ad
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_paint.h b/chrome/browser/ui/views/zentrix/zentrix_paint.h
 new file mode 100644
-index 0000000..d6546a0
+index 0000000..f36acaf
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_paint.h
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,36 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -4138,6 +5116,13 @@ index 0000000..d6546a0
 +
 +namespace zentrix {
 +
++// How strong the light is, as chosen in the settings.
++float GetGlowPower();
++
++// Whether everything changes at once, as chosen in the settings of this
++// browser or of the system.
++bool IsCalm();
++
 +// Paints a pill (a ring when it is square) filled with the background color,
 +// with a glowing edge. `edge_opacity` fades the edge and the glow.
 +void PaintRing(gfx::Canvas* canvas,
@@ -4151,6 +5136,981 @@ index 0000000..d6546a0
 +}  // namespace zentrix
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_PAINT_H_
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_settings_page.h b/chrome/browser/ui/views/zentrix/zentrix_settings_page.h
+new file mode 100644
+index 0000000..a8015b8
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_settings_page.h
+@@ -0,0 +1,343 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SETTINGS_PAGE_H_
++#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SETTINGS_PAGE_H_
++
++// The files of chrome://zentrix.
++namespace zentrix {
++
++// $1 is "ru" or "en", $2 is "black" or "white".
++inline constexpr char kSettingsHtml[] = R"page(<!doctype html>
++<html lang="$1" data-look="$2">
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width">
++<title>Zentrix</title>
++<link rel="icon" type="image/svg+xml" href="icon.svg">
++<link rel="stylesheet" href="page.css">
++<main></main>
++<script src="page.js"></script>
++</html>
++)page";
++
++inline constexpr char kSettingsIcon[] =
++    R"page(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
++<circle cx="8" cy="8" r="8"/>
++<circle cx="8" cy="8" r="4.6" fill="none" stroke="#b0c4de" stroke-opacity=".5" stroke-width="3.4"/>
++<circle cx="8" cy="8" r="4.6" fill="none" stroke="#fff" stroke-width="1.7"/>
++</svg>
++)page";
++
++inline constexpr char kSettingsCss[] = R"page(
++:root {
++  color-scheme: dark;
++  --bg: #000; --ink: #fff; --soft: #c9cfd7; --dim: #949ba6; --fill: #1b1e22;
++  --line: #24272c; --rim: #6d747e; --glow: #b0c4de; --power: 1;
++}
++:root[data-look=white] {
++  color-scheme: light;
++  --bg: #fff; --ink: #14171c; --soft: #3f454e; --dim: #626973; --fill: #eceff3;
++  --line: #dfe3e8; --rim: #969da7; --glow: #7596cc;
++}
++*, *::after { box-sizing: border-box; }
++body {
++  margin: 0; background: var(--bg); color: var(--ink);
++  font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
++}
++main { max-width: 720px; margin: 0 auto; padding: 56px 24px 80px; }
++main:not(.ready) { visibility: hidden; }
++h1 { font-size: 34px; line-height: 1.1; font-weight: 500; margin: 0 0 8px; }
++h2 { font-size: 17px; font-weight: 500; margin: 40px 0 6px; }
++.row {
++  display: flex; align-items: center; gap: 14px; min-height: 56px;
++  border-bottom: 1px solid var(--line); padding: 8px 0;
++}
++.text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
++small { display: block; font-size: 13px; color: var(--dim); }
++button { font: inherit; color: inherit; background: none; cursor: pointer; }
++:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
++.button {
++  height: 40px; padding: 0 18px; border: 1.5px solid var(--rim);
++  border-radius: 20px; font-size: 14px; flex: none;
++}
++.button:hover { border-color: var(--ink); }
++.choice {
++  display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end;
++  max-width: 75%;
++}
++.choice [aria-checked=false] { color: var(--dim); }
++.choice [aria-checked=false]:hover { color: var(--ink); }
++.choice [aria-checked=true] {
++  border-color: var(--ink);
++  box-shadow: 0 0 calc(10px * var(--power))
++      color-mix(in srgb, var(--glow) 60%, transparent);
++}
++.switch {
++  width: 46px; height: 26px; border-radius: 13px; flex: none; padding: 0;
++  border: 1.8px solid var(--dim); position: relative;
++}
++.switch::after {
++  content: ""; position: absolute; left: 4px; top: 4.2px; width: 14px;
++  height: 14px; border-radius: 7px; border: 2px solid var(--dim);
++  transition: transform .2s;
++}
++.switch[aria-checked=true] {
++  border-color: var(--ink);
++  box-shadow: 0 0 calc(10px * var(--power))
++      color-mix(in srgb, var(--glow) 60%, transparent);
++}
++.switch[aria-checked=true]::after {
++  transform: translateX(20px); border-color: var(--ink);
++  background: var(--ink);
++}
++.calm .switch::after { transition: none; }
++input[type=range] { accent-color: var(--ink); width: 180px; height: 30px; }
++.off { opacity: .45; }
++kbd {
++  font: inherit; font-size: 14px; border: 1px solid var(--rim);
++  border-radius: 7px; padding: 2px 9px; white-space: nowrap;
++}
++footer { margin-top: 40px; color: var(--dim); font-size: 13px; }
++@media (max-width: 560px) {
++  .row:has(.choice) { flex-direction: column; align-items: stretch; }
++  .choice { justify-content: flex-start; max-width: none; }
++}
++)page";
++
++inline constexpr char kSettingsJs[] = R"page('use strict';
++const russian = document.documentElement.lang === 'ru';
++const say = (ru, en) => russian ? ru : en;
++const main = document.querySelector('main');
++const set = (key, value) => chrome.send('set', [key, value]);
++// Each one shows a part of the state that the browser sends.
++const updates = [];
++let ids = 0;
++
++function make(tag, properties = {}, ...children) {
++  const element = document.createElement(tag);
++  for (const [name, value] of Object.entries(properties)) {
++    if (name in element) {
++      element[name] = value;
++    } else {
++      element.setAttribute(name, value);
++    }
++  }
++  element.append(...children);
++  return element;
++}
++
++function row(title, note, ...controls) {
++  const id = `name${++ids}`;
++  const text = make('div', {className: 'text'}, make('span', {id}, title));
++  const small = make('small', {id: `${id}-note`}, note || '');
++  small.hidden = !note;
++  text.append(small);
++  for (const control of controls) {
++    const own = control.classList.contains('button');
++    if (own) {
++      control.id = `${id}-button`;
++    }
++    control.setAttribute('aria-labelledby',
++                         own ? `${control.id} ${id}` : id);
++    if (note) {
++      control.setAttribute('aria-describedby', small.id);
++    }
++  }
++  const element = make('div', {className: 'row'}, text, ...controls);
++  main.append(element);
++  return {element, small};
++}
++
++const section = name => main.append(make('h2', {}, name));
++
++function toggle(key, title, note) {
++  const control =
++      make('button', {type: 'button', className: 'switch', role: 'switch'});
++  control.addEventListener('click', () => {
++    const on = control.getAttribute('aria-checked') !== 'true';
++    control.setAttribute('aria-checked', on);
++    set(key, on);
++  });
++  updates.push(state => control.setAttribute('aria-checked', state[key]));
++  row(title, note, control);
++}
++
++// `list` gives [value, name] pairs for the state.
++function choice(key, title, note, list, last) {
++  const group = make('div', {className: 'choice', role: 'radiogroup'});
++  let shown = '';
++  group.addEventListener('keydown', event => {
++    const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[
++        event.key];
++    const all = [...group.querySelectorAll('[role=radio]')];
++    const at = all.indexOf(document.activeElement);
++    if (step && at >= 0) {
++      event.preventDefault();
++      const next = all[(at + step + all.length) % all.length];
++      next.focus();
++      next.click();
++    }
++  });
++  updates.push(state => {
++    const pairs = list(state);
++    if (shown !== JSON.stringify(pairs)) {
++      shown = JSON.stringify(pairs);
++      group.replaceChildren(...pairs.map(([value, name]) => {
++        const button = make(
++            'button', {type: 'button', className: 'button', role: 'radio'},
++            name);
++        button.dataset.value = value;
++        button.addEventListener('click', () => {
++          mark(value);
++          set(key, value);
++        });
++        return button;
++      }));
++      if (last) {
++        group.append(last);
++      }
++    }
++    mark(state[key]);
++  });
++  function mark(value) {
++    const all = [...group.querySelectorAll('[role=radio]')];
++    const chosen = all.find(b => b.dataset.value === String(value));
++    for (const button of all) {
++      button.setAttribute('aria-checked', button === chosen);
++      button.tabIndex = button === (chosen || all[0]) ? 0 : -1;
++    }
++  }
++  return row(title, note, group);
++}
++
++function opens(place, name) {
++  const button = make('button', {type: 'button', className: 'button'}, name);
++  button.addEventListener('click', () => chrome.send('open', [place]));
++  return button;
++}
++
++document.title = say('Настройки', 'Settings');
++main.append(make('h1', {}, document.title));
++
++section(say('Вид', 'Look'));
++choice('look', say('Тема', 'Theme'), '',
++       () => [['black', say('Чёрная', 'Black')], ['white', say('Белая', 'White')]]);
++const power = make('input', {type: 'range', min: 0, max: 1.6, step: .05});
++power.addEventListener('input', () => {
++  document.documentElement.style.setProperty('--power', power.value);
++  set('glow', Number(power.value));
++});
++updates.push(state => {
++  // The answers to the previous steps must not move it back.
++  if (document.activeElement !== power) {
++    power.value = state.glow;
++    document.documentElement.style.setProperty('--power', state.glow);
++  }
++});
++row(say('Сила свечения', 'Glow'),
++    say('Видно сразу на кольце слева вверху', 'See it on the ring at the top left'),
++    power);
++toggle('siteLight', say('Свет в цвет сайта', 'Light in the color of the site'),
++       say('Кольцо и полоска под вкладкой окрашиваются на открытых сайтах',
++           'The ring and the strip under the tab take the color of open sites'));
++toggle('motion', say('Движение', 'Motion'),
++       say('Без него всё меняется сразу', 'Without it everything changes at once'));
++
++section(say('Кольцо и поиск', 'Ring and search'));
++const other = opens('searchEngines', say('Другой…', 'Other…'));
++choice('search', say('Поиск', 'Search'),
++       say('Через что искать, когда вы печатаете в кольце',
++           'What finds the things you type into the ring'),
++       state => state.engines, other);
++toggle('favorites', say('Сайты под строкой', 'Sites under the line'),
++       say('Первые закладки, когда кольцо раскрыто',
++           'Your first bookmarks while the ring is unfolded'));
++choice('start', say('При запуске', 'On startup'), '',
++       () => [['new', say('Новая вкладка', 'New tab')],
++              ['last', say('Прошлые вкладки', 'Previous tabs')]]);
++
++section(say('Вкладки', 'Tabs'));
++toggle('sleep', say('Сон вкладок', 'Sleeping tabs'),
++       say('Забытые вкладки освобождают память и просыпаются по клику. ' +
++               'Вкладки со звуком и начатым текстом не засыпают',
++           'Forgotten tabs free their memory and wake up on a click. ' +
++               'Tabs with sound or unsent text stay awake'));
++const after = choice(
++    'sleepHours', say('Засыпают через', 'Fall asleep after'), '',
++    () => [2, 4, 6].map(h => [h, say(h === 6 ? '6 часов' : `${h} часа`,
++                                      `${h} hours`)]));
++updates.push(state => {
++  after.element.classList.toggle('off', !state.sleep);
++  after.element.inert = !state.sleep;
++});
++
++section(say('Загрузки', 'Downloads'));
++const folder = make('button', {type: 'button', className: 'button'},
++                    say('Изменить', 'Change'));
++folder.addEventListener('click', () => chrome.send('chooseFolder'));
++const place = row(say('Папка', 'Folder'), ' ', folder);
++updates.push(state => place.small.textContent = state.folder);
++toggle('ask', say('Спрашивать, куда сохранить', 'Ask where to save'),
++       say('Перед каждой загрузкой', 'Before every download'));
++
++section(say('Данные', 'Data'));
++row(say('Пароли', 'Passwords'), '', opens('passwords', say('Открыть', 'Open')));
++row(say('Очистить историю', 'Clear history'),
++    say('Посещённые сайты, файлы cookie и кэш',
++        'Visited sites, cookies and cached files'),
++    opens('clear', say('Выбрать', 'Choose')));
++row(say('Перенести из другого браузера', 'Import from another browser'),
++    say('Закладки, пароли и история', 'Bookmarks, passwords and history'),
++    opens('import', say('Выбрать', 'Choose')));
++row(say('Расширения', 'Extensions'), '',
++    opens('extensions', say('Открыть', 'Open')));
++row(say('Браузер по умолчанию', 'Default browser'),
++    say('Чтобы ссылки из других программ открывались здесь',
++        'So that links from other programs open here'),
++    opens('default', say('Выбрать', 'Choose')));
++row(say('Все остальные настройки', 'All other settings'),
++    say('Разрешения сайтов, языки, безопасность и прочее',
++        'Site permissions, languages, security and the rest'),
++    opens('all', say('Открыть', 'Open')));
++
++section(say('Клавиши', 'Keys'));
++for (const [keys, ru, en] of [
++         ['Ctrl+L', 'Раскрыть кольцо', 'Unfold the ring'],
++         ['Esc', 'Свернуть кольцо или меню', 'Fold the ring or its menu'],
++         ['Ctrl+T', 'Новая вкладка', 'New tab'],
++         ['Ctrl+W', 'Закрыть вкладку', 'Close the tab'],
++         ['Ctrl+Shift+T', 'Вернуть закрытую вкладку', 'Reopen a closed tab'],
++         ['Ctrl+1 … Ctrl+8', 'Перейти к вкладке', 'Go to a tab'],
++         ['Alt+← ' + say('и', 'and') + ' Alt+→', 'Назад и вперёд',
++          'Back and forward'],
++         ['Ctrl+D', 'Добавить в закладки', 'Bookmark the page'],
++         ['Ctrl+F', 'Найти на странице', 'Find on the page'],
++         ['Ctrl+Shift+N', 'Окно инкогнито', 'Incognito window'],
++       ]) {
++  row(say(ru, en), '', make('kbd', {}, keys));
++}
++
++const footer = make('footer');
++main.append(footer);
++updates.push(state => {
++  footer.textContent =
++      say('Zentrix на основе Chromium ', 'Zentrix, based on Chromium ') +
++      state.version;
++  document.documentElement.dataset.look = state.look;
++  document.documentElement.classList.toggle('calm', !state.motion);
++});
++
++// Called by the browser at the start and after every change.
++window.showState = state => {
++  for (const update of updates) {
++    update(state);
++  }
++  main.classList.add('ready');
++};
++chrome.send('start');
++)page";
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SETTINGS_PAGE_H_
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_settings_ui.cc b/chrome/browser/ui/views/zentrix/zentrix_settings_ui.cc
+new file mode 100644
+index 0000000..70738a5
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_settings_ui.cc
+@@ -0,0 +1,391 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/zentrix/zentrix_settings_ui.h"
++
++#include <algorithm>
++#include <memory>
++#include <string>
++#include <string_view>
++#include <utility>
++
++#include "base/containers/fixed_flat_map.h"
++#include "base/functional/bind.h"
++#include "base/memory/ref_counted_memory.h"
++#include "base/scoped_observation.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/prefs/session_startup_pref.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/search_engines/template_url_service_factory.h"
++#include "chrome/browser/themes/theme_service.h"
++#include "chrome/browser/themes/theme_service_factory.h"
++#include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_settings_page.h"
++#include "chrome/common/pref_names.h"
++#include "components/performance_manager/public/user_tuning/prefs.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "components/prefs/pref_service.h"
++#include "components/search_engines/template_url.h"
++#include "components/search_engines/template_url_service.h"
++#include "components/search_engines/template_url_service_observer.h"
++#include "components/version_info/version_info.h"
++#include "content/public/browser/page_navigator.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/browser/web_ui_message_handler.h"
++#include "ui/native_theme/native_theme.h"
++#include "ui/shell_dialogs/select_file_dialog.h"
++#include "ui/shell_dialogs/selected_file_info.h"
++#include "url/gurl.h"
++
++namespace zentrix {
++
++namespace {
++
++namespace tuning = performance_manager::user_tuning::prefs;
++using ColorScheme = ThemeService::BrowserColorScheme;
++
++// Search engines that are always offered, by their numbers in Chromium's list.
++constexpr int kGoogle = 1;
++constexpr int kYandex = 15;
++constexpr int kDuckDuckGo = 92;
++// Stands for an engine that isn't one of these.
++constexpr char kOtherEngine[] = "other";
++
++bool IsRussian() {
++  return base::StartsWith(g_browser_process->GetApplicationLocale(), "ru");
++}
++
++bool IsBlack(Profile* profile) {
++  switch (ThemeServiceFactory::GetForProfile(profile)->GetBrowserColorScheme()) {
++    case ColorScheme::kLight:
++      return false;
++    case ColorScheme::kDark:
++      return true;
++    case ColorScheme::kSystem:
++      return ui::NativeTheme::GetInstanceForNativeUi()
++                 ->preferred_color_scheme() ==
++             ui::NativeTheme::PreferredColorScheme::kDark;
++  }
++}
++
++// The files of the page, empty for an unknown one.
++std::string GetFile(Profile* profile, const std::string& path) {
++  if (path.empty()) {
++    return base::ReplaceStringPlaceholders(
++        kSettingsHtml,
++        {IsRussian() ? "ru" : "en", IsBlack(profile) ? "black" : "white"},
++        nullptr);
++  }
++  if (path == "page.css") {
++    return kSettingsCss;
++  }
++  if (path == "page.js") {
++    return kSettingsJs;
++  }
++  if (path == "icon.svg") {
++    return kSettingsIcon;
++  }
++  return std::string();
++}
++
++class Handler : public content::WebUIMessageHandler,
++                public TemplateURLServiceObserver,
++                public ui::SelectFileDialog::Listener {
++ public:
++  Handler() = default;
++  Handler(const Handler&) = delete;
++  Handler& operator=(const Handler&) = delete;
++
++  ~Handler() override {
++    if (dialog_) {
++      dialog_->ListenerDestroyed();
++    }
++  }
++
++  // content::WebUIMessageHandler:
++  void RegisterMessages() override {
++    web_ui()->RegisterMessageCallback(
++        "start",
++        base::BindRepeating(&Handler::Start, base::Unretained(this)));
++    web_ui()->RegisterMessageCallback(
++        "set", base::BindRepeating(&Handler::Set, base::Unretained(this)));
++    web_ui()->RegisterMessageCallback(
++        "open", base::BindRepeating(&Handler::Open, base::Unretained(this)));
++    web_ui()->RegisterMessageCallback(
++        "chooseFolder",
++        base::BindRepeating(&Handler::ChooseFolder, base::Unretained(this)));
++  }
++
++  void OnJavascriptAllowed() override {
++    const base::RepeatingClosure show =
++        base::BindRepeating(&Handler::Show, base::Unretained(this));
++    profile_prefs_.Init(profile()->GetPrefs());
++    for (const char* pref :
++         {prefs::kBrowserColorScheme, prefs::kRestoreOnStartup,
++          prefs::kDownloadDefaultDirectory, prefs::kPromptForDownload}) {
++      profile_prefs_.Add(pref, show);
++    }
++    local_state_.Init(g_browser_process->local_state());
++    for (const char* pref :
++         {kGlowPref, kMotionPref, kSiteLightPref, kFavoritesPref,
++          tuning::kMemorySaverModeState,
++          tuning::kMemorySaverModeAggressiveness}) {
++      local_state_.Add(pref, show);
++    }
++    if (TemplateURLService* engines = GetEngines()) {
++      engines_observation_.Observe(engines);
++      engines->Load();
++    }
++  }
++
++  void OnJavascriptDisallowed() override {
++    profile_prefs_.RemoveAll();
++    local_state_.RemoveAll();
++    engines_observation_.Reset();
++  }
++
++  // TemplateURLServiceObserver:
++  void OnTemplateURLServiceChanged() override { Show(); }
++  void OnTemplateURLServiceShuttingDown() override {
++    engines_observation_.Reset();
++  }
++
++  // ui::SelectFileDialog::Listener:
++  void FileSelected(const ui::SelectedFileInfo& file, int index) override {
++    dialog_ = nullptr;
++    PrefService* prefs = profile()->GetPrefs();
++    prefs->SetFilePath(prefs::kDownloadDefaultDirectory, file.path());
++    prefs->SetFilePath(prefs::kSaveFileDefaultDirectory, file.path());
++  }
++  void FileSelectionCanceled() override { dialog_ = nullptr; }
++
++ private:
++  Profile* profile() { return Profile::FromWebUI(web_ui()); }
++
++  TemplateURLService* GetEngines() {
++    return TemplateURLServiceFactory::GetForProfile(profile());
++  }
++
++  void Start(const base::ListValue& args) {
++    AllowJavascript();
++    Show();
++  }
++
++  void Show() {
++    if (!IsJavascriptAllowed()) {
++      return;
++    }
++    PrefService* prefs = profile()->GetPrefs();
++    PrefService* local = g_browser_process->local_state();
++
++    base::DictValue state;
++    state.Set("look", IsBlack(profile()) ? "black" : "white");
++    state.Set("glow", std::clamp(local->GetDouble(kGlowPref), 0.0, kMaxGlow));
++    state.Set("motion", local->GetBoolean(kMotionPref));
++    state.Set("siteLight", local->GetBoolean(kSiteLightPref));
++    state.Set("favorites", local->GetBoolean(kFavoritesPref));
++
++    base::ListValue engines;
++    const auto add_engine = [&engines](std::string id, std::string name) {
++      base::ListValue pair;
++      pair.Append(std::move(id));
++      pair.Append(std::move(name));
++      engines.Append(std::move(pair));
++    };
++    add_engine(base::NumberToString(kGoogle), "Google");
++    add_engine(base::NumberToString(kDuckDuckGo), "DuckDuckGo");
++    add_engine(base::NumberToString(kYandex), IsRussian() ? "Яндекс" : "Yandex");
++    TemplateURLService* service = GetEngines();
++    const TemplateURL* engine =
++        service ? service->GetDefaultSearchProvider() : nullptr;
++    if (engine) {
++      const int id = engine->prepopulate_id();
++      if (id == kGoogle || id == kDuckDuckGo || id == kYandex) {
++        state.Set("search", base::NumberToString(id));
++      } else {
++        add_engine(kOtherEngine, base::UTF16ToUTF8(engine->short_name()));
++        state.Set("search", kOtherEngine);
++      }
++    }
++    state.Set("engines", std::move(engines));
++
++    switch (SessionStartupPref::GetStartupPref(prefs).type) {
++      case SessionStartupPref::DEFAULT:
++        state.Set("start", "new");
++        break;
++      case SessionStartupPref::LAST:
++        state.Set("start", "last");
++        break;
++      default:
++        // Certain pages, chosen in the other settings.
++        state.Set("start", "");
++    }
++
++    state.Set("sleep",
++              local->GetInteger(tuning::kMemorySaverModeState) !=
++                  static_cast<int>(tuning::MemorySaverModeState::kDisabled));
++    int hours = 2;
++    switch (static_cast<tuning::MemorySaverModeAggressiveness>(
++        local->GetInteger(tuning::kMemorySaverModeAggressiveness))) {
++      case tuning::MemorySaverModeAggressiveness::kConservative:
++        hours = 6;
++        break;
++      case tuning::MemorySaverModeAggressiveness::kMedium:
++        hours = 4;
++        break;
++      case tuning::MemorySaverModeAggressiveness::kAggressive:
++        break;
++    }
++    state.Set("sleepHours", hours);
++
++    state.Set("folder", prefs->GetFilePath(prefs::kDownloadDefaultDirectory)
++                            .AsUTF8Unsafe());
++    state.Set("ask", prefs->GetBoolean(prefs::kPromptForDownload));
++    state.Set("version", version_info::GetVersionNumber());
++    CallJavascriptFunction("showState", state);
++  }
++
++  void Set(const base::ListValue& args) {
++    if (args.size() != 2 || !args[0].is_string()) {
++      return;
++    }
++    const std::string& key = args[0].GetString();
++    const base::Value& value = args[1];
++    PrefService* prefs = profile()->GetPrefs();
++    PrefService* local = g_browser_process->local_state();
++
++    if (value.is_bool()) {
++      const bool on = value.GetBool();
++      if (key == "motion") {
++        local->SetBoolean(kMotionPref, on);
++      } else if (key == "siteLight") {
++        local->SetBoolean(kSiteLightPref, on);
++      } else if (key == "favorites") {
++        local->SetBoolean(kFavoritesPref, on);
++      } else if (key == "ask") {
++        prefs->SetBoolean(prefs::kPromptForDownload, on);
++      } else if (key == "sleep") {
++        local->SetInteger(
++            tuning::kMemorySaverModeState,
++            static_cast<int>(on ? tuning::MemorySaverModeState::kEnabled
++                                : tuning::MemorySaverModeState::kDisabled));
++      }
++    } else if (key == "glow" && (value.is_double() || value.is_int())) {
++      local->SetDouble(kGlowPref, std::clamp(value.GetDouble(), 0.0, kMaxGlow));
++    } else if (key == "sleepHours" && value.is_int()) {
++      using Speed = tuning::MemorySaverModeAggressiveness;
++      const int hours = value.GetInt();
++      const Speed speed = hours <= 2   ? Speed::kAggressive
++                          : hours <= 4 ? Speed::kMedium
++                                       : Speed::kConservative;
++      local->SetInteger(tuning::kMemorySaverModeAggressiveness,
++                        static_cast<int>(speed));
++    } else if (value.is_string()) {
++      const std::string& chosen = value.GetString();
++      if (key == "look") {
++        ThemeServiceFactory::GetForProfile(profile())->SetBrowserColorScheme(
++            chosen == "white" ? ColorScheme::kLight : ColorScheme::kDark);
++      } else if (key == "start") {
++        SessionStartupPref::SetStartupPref(
++            prefs, SessionStartupPref(chosen == "last"
++                                          ? SessionStartupPref::LAST
++                                          : SessionStartupPref::DEFAULT));
++      } else if (key == "search") {
++        SetEngine(chosen);
++      }
++    }
++  }
++
++  void SetEngine(const std::string& chosen) {
++    int id = 0;
++    TemplateURLService* service = GetEngines();
++    if (!service || !base::StringToInt(chosen, &id) ||
++        (id != kGoogle && id != kDuckDuckGo && id != kYandex)) {
++      return;
++    }
++    service->SetUserSelectedDefaultSearchProviderByPrepopulateId(
++        id, search_engines::ChoiceMadeLocation::kSearchSettings);
++  }
++
++  void Open(const base::ListValue& args) {
++    static constexpr auto kPlaces =
++        base::MakeFixedFlatMap<std::string_view, std::string_view>({
++            {"all", "chrome://settings/"},
++            {"clear", "chrome://settings/clearBrowserData"},
++            {"default", "chrome://settings/defaultBrowser"},
++            {"extensions", "chrome://extensions/"},
++            {"import", "chrome://settings/importData"},
++            {"passwords", "chrome://password-manager/passwords"},
++            {"searchEngines", "chrome://settings/searchEngines"},
++        });
++    if (args.size() != 1 || !args[0].is_string()) {
++      return;
++    }
++    const auto place = kPlaces.find(args[0].GetString());
++    if (place == kPlaces.end()) {
++      return;
++    }
++    web_ui()->GetWebContents()->OpenURL(
++        content::OpenURLParams(GURL(place->second), content::Referrer(),
++                               WindowOpenDisposition::kNewForegroundTab,
++                               ui::PAGE_TRANSITION_LINK,
++                               /*is_renderer_initiated=*/false),
++        /*navigation_handle_callback=*/{});
++  }
++
++  void ChooseFolder(const base::ListValue& args) {
++    if (dialog_) {
++      return;
++    }
++    content::WebContents* contents = web_ui()->GetWebContents();
++    dialog_ = ui::SelectFileDialog::Create(
++        this, std::make_unique<ChromeSelectFilePolicy>(contents));
++    ui::SelectFileDialog::FileTypeInfo info;
++    info.allowed_paths = ui::SelectFileDialog::FileTypeInfo::NATIVE_PATH;
++    dialog_->SelectFile(
++        ui::SelectFileDialog::SELECT_FOLDER,
++        IsRussian() ? u"Папка для загрузок" : u"Folder for downloads",
++        profile()->GetPrefs()->GetFilePath(prefs::kDownloadDefaultDirectory),
++        &info, 0, base::FilePath::StringType(),
++        contents->GetTopLevelNativeWindow(), nullptr);
++  }
++
++  PrefChangeRegistrar profile_prefs_;
++  PrefChangeRegistrar local_state_;
++  base::ScopedObservation<TemplateURLService, TemplateURLServiceObserver>
++      engines_observation_{this};
++  scoped_refptr<ui::SelectFileDialog> dialog_;
++};
++
++}  // namespace
++
++SettingsUI::SettingsUI(content::WebUI* web_ui)
++    : content::WebUIController(web_ui) {
++  Profile* profile = Profile::FromWebUI(web_ui);
++  content::WebUIDataSource* source =
++      content::WebUIDataSource::CreateAndAdd(profile, kSettingsHost);
++  source->SetRequestFilter(
++      base::BindRepeating([](const std::string& path) { return true; }),
++      base::BindRepeating(
++          [](base::WeakPtr<Profile> profile, const std::string& path,
++             content::WebUIDataSource::GotDataCallback callback) {
++            std::move(callback).Run(
++                base::MakeRefCounted<base::RefCountedString>(
++                    profile ? GetFile(profile.get(),
++                                      path.substr(0, path.find('?')))
++                            : std::string()));
++          },
++          profile->GetWeakPtr()));
++  web_ui->AddMessageHandler(std::make_unique<Handler>());
++}
++
++SettingsUI::~SettingsUI() = default;
++
++}  // namespace zentrix
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_settings_ui.h b/chrome/browser/ui/views/zentrix/zentrix_settings_ui.h
+new file mode 100644
+index 0000000..f3113d9
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_settings_ui.h
+@@ -0,0 +1,35 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SETTINGS_UI_H_
++#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SETTINGS_UI_H_
++
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
++#include "content/public/browser/web_ui_controller.h"
++#include "content/public/browser/webui_config.h"
++#include "content/public/common/url_constants.h"
++
++namespace zentrix {
++
++class SettingsUI;
++
++class SettingsUIConfig : public content::DefaultWebUIConfig<SettingsUI> {
++ public:
++  SettingsUIConfig()
++      : DefaultWebUIConfig(content::kChromeUIScheme, kSettingsHost) {}
++};
++
++// chrome://zentrix, the settings of this browser. The rest of them stay in
++// chrome://settings, which this page links to.
++class SettingsUI : public content::WebUIController {
++ public:
++  explicit SettingsUI(content::WebUI* web_ui);
++  SettingsUI(const SettingsUI&) = delete;
++  SettingsUI& operator=(const SettingsUI&) = delete;
++  ~SettingsUI() override;
++};
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SETTINGS_UI_H_
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_site_light.cc b/chrome/browser/ui/views/zentrix/zentrix_site_light.cc
+new file mode 100644
+index 0000000..817e66c
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_site_light.cc
+@@ -0,0 +1,113 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/zentrix/zentrix_site_light.h"
++
++#include <utility>
++
++#include "components/favicon/content/content_favicon_driver.h"
++#include "content/public/browser/web_contents.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "ui/gfx/color_analysis.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/gfx/image/image.h"
++#include "url/gurl.h"
++
++namespace zentrix {
++
++namespace {
++
++// Black, white and gray say nothing about a site.
++bool IsColorful(SkColor color) {
++  color_utils::HSL hsl;
++  color_utils::SkColorToHSL(color, &hsl);
++  return hsl.s > .2 && hsl.l > .08 && hsl.l < .93;
++}
++
++}  // namespace
++
++SiteLight::SiteLight(base::RepeatingClosure changed)
++    : changed_(std::move(changed)) {}
++
++SiteLight::~SiteLight() = default;
++
++void SiteLight::Watch(content::WebContents* contents) {
++  if (web_contents() == contents) {
++    return;
++  }
++  favicon_observation_.Reset();
++  Observe(contents);
++  if (contents) {
++    if (auto* driver =
++            favicon::ContentFaviconDriver::FromWebContents(contents)) {
++      favicon_observation_.Observe(driver);
++    }
++  }
++  host_.clear();
++  Update();
++}
++
++void SiteLight::PrimaryPageChanged(content::Page& page) {
++  Update();
++}
++
++void SiteLight::DidChangeThemeColor() {
++  Update();
++}
++
++void SiteLight::WebContentsDestroyed() {
++  Watch(nullptr);
++}
++
++void SiteLight::OnFaviconUpdated(favicon::FaviconDriver* favicon_driver,
++                                 NotificationIconType notification_icon_type,
++                                 const GURL& icon_url,
++                                 bool icon_url_changed,
++                                 const gfx::Image& image) {
++  if (notification_icon_type == NON_TOUCH_16_DIP) {
++    Update();
++  }
++}
++
++void SiteLight::Update() {
++  const std::string host =
++      web_contents() ? web_contents()->GetLastCommittedURL().GetHost()
++                     : std::string();
++  std::optional<SkColor> color = Find();
++  if (!color && !host.empty() && host == host_) {
++    // The icon of the next page of the same site isn't there yet.
++    color = color_;
++  }
++  host_ = host;
++  if (color_ != color) {
++    color_ = color;
++    changed_.Run();
++  }
++}
++
++std::optional<SkColor> SiteLight::Find() const {
++  if (!web_contents() ||
++      !web_contents()->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
++    return std::nullopt;
++  }
++  const std::optional<SkColor> declared = web_contents()->GetThemeColor();
++  if (declared && IsColorful(*declared)) {
++    return declared;
++  }
++  auto* driver =
++      favicon::ContentFaviconDriver::FromWebContents(web_contents());
++  if (driver && driver->FaviconIsValid()) {
++    const gfx::Image icon = driver->GetFavicon();
++    if (!icon.IsEmpty()) {
++      const SkColor color =
++          color_utils::CalculateKMeanColorOfBitmap(icon.AsBitmap());
++      if (IsColorful(color)) {
++        return color;
++      }
++    }
++  }
++  return std::nullopt;
++}
++
++}  // namespace zentrix
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_site_light.h b/chrome/browser/ui/views/zentrix/zentrix_site_light.h
+new file mode 100644
+index 0000000..7ee2a8f
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_site_light.h
+@@ -0,0 +1,63 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SITE_LIGHT_H_
++#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SITE_LIGHT_H_
++
++#include <optional>
++#include <string>
++
++#include "base/functional/callback.h"
++#include "base/scoped_observation.h"
++#include "components/favicon/core/favicon_driver.h"
++#include "components/favicon/core/favicon_driver_observer.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "third_party/skia/include/core/SkColor.h"
++
++namespace zentrix {
++
++// Finds the color of the open site: the one it declares, or else the one of
++// its icon.
++class SiteLight : public content::WebContentsObserver,
++                  public favicon::FaviconDriverObserver {
++ public:
++  explicit SiteLight(base::RepeatingClosure changed);
++  SiteLight(const SiteLight&) = delete;
++  SiteLight& operator=(const SiteLight&) = delete;
++  ~SiteLight() override;
++
++  // Follows `contents`, or nothing.
++  void Watch(content::WebContents* contents);
++
++  // Empty for pages of the browser itself and for sites without a color.
++  std::optional<SkColor> color() const { return color_; }
++
++ private:
++  // content::WebContentsObserver:
++  void PrimaryPageChanged(content::Page& page) override;
++  void DidChangeThemeColor() override;
++  void WebContentsDestroyed() override;
++
++  // favicon::FaviconDriverObserver:
++  void OnFaviconUpdated(favicon::FaviconDriver* favicon_driver,
++                        NotificationIconType notification_icon_type,
++                        const GURL& icon_url,
++                        bool icon_url_changed,
++                        const gfx::Image& image) override;
++
++  void Update();
++  std::optional<SkColor> Find() const;
++
++  const base::RepeatingClosure changed_;
++  std::optional<SkColor> color_;
++  // The site that `color_` belongs to.
++  std::string host_;
++  base::ScopedObservation<favicon::FaviconDriver,
++                          favicon::FaviconDriverObserver>
++      favicon_observation_{this};
++};
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SITE_LIGHT_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_spring.h b/chrome/browser/ui/views/zentrix/zentrix_spring.h
 new file mode 100644
 index 0000000..f06ddbd
@@ -4206,16 +6166,18 @@ index 0000000..f06ddbd
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SPRING_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_style.h b/chrome/browser/ui/views/zentrix/zentrix_style.h
 new file mode 100644
-index 0000000..417c7d1
+index 0000000..255c1af
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_style.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,85 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_STYLE_H_
 +#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_STYLE_H_
++
++#include <algorithm>
 +
 +#include "third_party/skia/include/core/SkColor.h"
 +#include "ui/gfx/color_utils.h"
@@ -4278,9 +6240,41 @@ index 0000000..417c7d1
 +          SkColorSetARGB(0x47, 0x14, 0x18, 0x20)};
 +}
 +
++// The same palette with the light of a site's color.
++inline Palette TintPalette(Palette palette, SkColor color) {
++  const bool dark = color_utils::IsDark(palette.background);
++  color_utils::HSL hsl;
++  color_utils::SkColorToHSL(color, &hsl);
++  hsl.l = dark ? std::clamp(hsl.l, .5, .75) : std::clamp(hsl.l, .35, .6);
++  palette.glow = color_utils::HSLToSkColor(hsl, SK_AlphaOPAQUE);
++  palette.edge = color_utils::AlphaBlend(
++      palette.glow, dark ? SK_ColorWHITE : SK_ColorBLACK, dark ? .52f : .86f);
++  return palette;
++}
++
 +}  // namespace zentrix
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_STYLE_H_
+diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+index 85d248f..12de40c 100644
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -90,6 +90,7 @@
+ #include "chrome/browser/actor/ui/actor_overlay_ui.h"
+ #include "chrome/browser/contextual_cueing/internals/contextual_cueing_internals_ui.h"
+ #include "chrome/browser/ui/tabs/tab_group_home/tab_group_home_ui.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_settings_ui.h"
+ #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_ui.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
+ #if !BUILDFLAG(IS_CHROMEOS)
+@@ -365,6 +366,7 @@ void RegisterChromeWebUIConfigs() {
+   map.AddWebUIConfig(std::make_unique<AutofillMlInternalsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<BookmarksSidePanelUIConfig>());
+   map.AddWebUIConfig(std::make_unique<BookmarksUIConfig>());
++  map.AddWebUIConfig(std::make_unique<zentrix::SettingsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<ColorPipelineInternalsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<CommentsSidePanelUIConfig>());
+   map.AddWebUIConfig(
 diff --git a/components/lens/lens_features.cc b/components/lens/lens_features.cc
 index 14016a1..4a266c9 100644
 --- a/components/lens/lens_features.cc
