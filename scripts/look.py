@@ -653,9 +653,25 @@ def main():
     for number in range(30):
         key('ctrl', 't')
     shot('22-many-tabs', 3)
+    # A new tab keeps its ring in full screen.
     key('f11')
-    shot('23-full-screen', 2)
-    key('f11')
+    shot('23-full-screen-new-tab', 2)
+    key('ctrl', '2')
+    pyautogui.moveTo(700, 500)
+    shot('23a-full-screen-page', 2)
+    pyautogui.moveTo(700, 0)
+    shot('23b-full-screen-with-tabs', 1)
+    pyautogui.moveTo(700, 500)
+    shot('23c-full-screen-tabs-left', 1)
+    key('ctrl', 'l')
+    shot('23d-full-screen-line', 1)
+    key('esc')
+    shot('23e-full-screen-line-closed', 1)
+    # The middle one of the three window buttons leads out.
+    pyautogui.moveTo(700, 0)
+    time.sleep(1)
+    pyautogui.click(pyautogui.size().width - 70, 14)
+    shot('23f-after-full-screen', 2)
     # Closing the window has to end the browser, and both rooms come back.
     key('ctrl', 'shift', 'w')
     time.sleep(6)
@@ -703,9 +719,10 @@ def main():
         raise SystemExit('The browser crashed')
 
 
-SITES = ('https://www.dailymail.co.uk/', 'https://www.cnn.com/', 'https://www.forbes.com/',
-         'https://lenta.ru/', 'https://www.pravda.com.ua/', 'https://www.speedtest.net/',
-         'https://www.independent.co.uk/', 'https://ria.ru/')
+SITES = ('https://www.independent.co.uk/', 'https://www.dailymail.com/ushome/index.html',
+         'https://www.dailymail.co.uk/', 'https://www.dailymail.com/ushome/index.html',
+         'http://cnn.com/', 'https://www.theguardian.com/', 'https://www.mirror.co.uk/',
+         'https://www.gismeteo.ru/', 'https://sinoptik.ua/')
 
 
 def look_at_sites():
