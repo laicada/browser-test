@@ -366,6 +366,9 @@ def install(site):
         pyautogui.press('tab')
         pyautogui.press('enter')
         shot(f'41{"abcd"[number]}-first-launch', 2.5)
+    # Closed as a person does it, or the next start offers to bring pages back.
+    pyautogui.hotkey('ctrl', 'shift', 'w')
+    time.sleep(4)
     subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
     if not installed.exists():
         return
@@ -906,69 +909,54 @@ def look_into_site(address):
 
 
 def look_at_keys():
-    """Do the keys of the rooms reach the browser, and from where."""
+    """Where the line goes in full screen, and who has the keyboard on the page of the first launch."""
     page = FOLDER / 'keys.html'
     page.write_text("""<!doctype html><title>Keys</title><body style="font:20px sans-serif"><script>
-onkeydown = e => document.body.append(`${e.key} ${e.code} ${e.keyCode} ctrl ${e.ctrlKey} shift ${e.shiftKey}`,
+onkeydown = e => document.body.append(`${e.key} ${e.code} ctrl ${e.ctrlKey} in ${innerHeight}`,
                                       document.createElement('br'));
+onblur = () => document.body.append('blur', document.createElement('br'));
+onfocus = () => document.body.append('focus', document.createElement('br'));
 </script>""", encoding='utf-8')
     key = pyautogui.hotkey
     subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-keys"}', '--no-first-run',
                       '--no-default-browser-check', '--lang=ru', '--start-maximized', page.as_uri()])
     time.sleep(12)
     pyautogui.click(600, 600)
-    for name in '123':
-        key('ctrl', 'shift', name)
-    key('ctrl', 'shift', 'y')
-    key('ctrl', 'y')
-    shot('69-what-the-page-gets', 1)
-    pyautogui.click(*RING, button='right')
-    time.sleep(1.5)
-    pyautogui.click(RING[0] + 213, RING[1] + 197)
-    time.sleep(1.5)
-    key('down')
-    key('down')
-    key('enter')
+    key('f11')
+    shot('70-full-screen', 3)
+    burst('70a-ctrl-l', lambda: key('ctrl', 'l'), 10)
+    shot('70b-ctrl-l', 1)
+    pyautogui.write('abc', interval=.05)
+    shot('70c-typed', 1)
+    key('esc')
+    key('esc')
+    shot('70d-escaped', 1)
+    key('alt', 'd')
+    shot('70e-alt-d', 1)
+    key('esc')
     time.sleep(1)
-    pyautogui.write('Games', interval=.05)
-    key('enter')
-    time.sleep(3)
-    shot('70-second-room', 0)
-    key('ctrl', 'shift', '1')
-    shot('70a-from-a-new-tab', 3)
+    pyautogui.moveTo(700, 0)
+    time.sleep(1.5)
     key('ctrl', 'l')
-    pyautogui.write(page.as_uri(), interval=.02)
+    shot('70f-ctrl-l-with-tabs', 1)
+    key('esc')
+    pyautogui.moveTo(700, 600)
+    key('f11')
+    time.sleep(2)
+    key('ctrl', 't')
+    time.sleep(1)
+    pyautogui.write('chrome://zentrix/start', interval=.02)
     key('enter')
-    time.sleep(2)
-    pyautogui.click(*RING, button='right')
-    time.sleep(1.5)
-    pyautogui.click(RING[0] + 213, RING[1] + 197)
-    time.sleep(1.5)
-    pyautogui.click(RING[0] + 287, RING[1] + 40)
-    shot('70b-first-room-by-mouse', 3)
-    pyautogui.click(600, 600)
-    key('ctrl', 'shift', '2')
-    shot('70bb-from-a-page', 3)
-    key('ctrl', 'shift', '1')
-    time.sleep(2)
-    pyautogui.click(600, 600)
-    time.sleep(1)
-    pyautogui.click(180, 22, button='right')
-    shot('70c-tab-menu', 2)
-    key('esc')
-    time.sleep(1)
-    key('ctrl', 'shift', 'a')
-    shot('70d-ctrl-shift-a', 2)
-    key('esc')
-    pyautogui.click(600, 600)
-    key('ctrl', '1')
-    key('ctrl', 'shift', 'num2')
-    shot('70e-page', 2)
+    shot('71-first-launch', 5)
+    pyautogui.press('tab')
+    shot('71a-tab', 1)
+    pyautogui.write('q', interval=.05)
+    shot('71b-typed', 1)
     key('ctrl', 't')
     time.sleep(1)
     pyautogui.write('chrome://histograms/Browser.Shortcuts.TriggeredCommandId', interval=.02)
     key('enter')
-    shot('70f-commands', 4)
+    shot('72-commands', 4)
     subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
 
 
