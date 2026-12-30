@@ -1,1 +1,1 @@
-{"run": "52760375550", "artifact": "zentrix-win-x64", "options": "--sites-only"}
+{ "run": "52760375550", "artifact": "zentrix-win-x64", "options": "--into-site" }

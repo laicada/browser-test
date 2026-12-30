@@ -133,6 +133,26 @@ navigator.mediaSession.setActionHandler('nexttrack', () => { a.currentTime = 0; 
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path.startswith('/film'):
+            # Films six seconds of a moving circle with a tone, then plays that.
+            self.answer('text/html; charset=utf-8', b'''<!doctype html><title>Film</title>
+<body style="background:#fff"><canvas id=c width=640 height=360></canvas><video id=v loop controls></video>
+<script>
+const p = c.getContext('2d'); let n = 0;
+setInterval(() => { p.fillStyle = '#134'; p.fillRect(0, 0, 640, 360); p.fillStyle = '#fc6';
+  p.beginPath(); p.arc(320 + 200 * Math.cos(n / 20), 180, 60, 0, 7); p.fill(); n++; }, 40);
+onclick = () => {
+  onclick = null;
+  const audio = new AudioContext(), tone = audio.createOscillator(), out = audio.createMediaStreamDestination();
+  tone.connect(out); tone.start();
+  const film = new MediaRecorder(new MediaStream([...c.captureStream(25).getTracks(), ...out.stream.getTracks()]));
+  const parts = [];
+  film.ondataavailable = e => parts.push(e.data);
+  film.onstop = () => { c.remove(); v.src = URL.createObjectURL(new Blob(parts, {type: film.mimeType})); v.play(); };
+  film.start(); setTimeout(() => film.stop(), 6000);
+};
+</script>''')
+            return
         if self.path.startswith('/busy'):
             self.answer('text/html', b'<title>Busy</title><script>setInterval(() => fetch("/tick?" + Math.random()), 500)</script>')
             return
@@ -634,6 +654,19 @@ def main():
     shot('36a-player-paused', 1.5)
     key('esc')
     time.sleep(1)
+    # A video with sound goes on in a small window when its tab is left.
+    key('ctrl', 't')
+    pyautogui.write(f'{site}/film', interval=.02)
+    key('enter')
+    time.sleep(2)
+    pyautogui.click(600, 600)
+    shot('37-film', 10)
+    key('ctrl', '1')
+    shot('37a-film-in-small-window', 3)
+    key('ctrl', '9')
+    shot('37b-film-back', 3)
+    key('ctrl', 'w')
+    time.sleep(1)
     # Puts three tabs to sleep.
     key('ctrl', 'l')
     pyautogui.write('chrome://discards', interval=.02)
@@ -752,8 +785,91 @@ def look_at_sites():
             print('  HOST', host, len(urls), *urls[:6 if name.split('.')[-3 if name.endswith('.uk') else -2] in host else 2], flush=True)
 
 
+def look_into_site(address):
+    """What asks for ads on a site: the frames and scripts, through DevTools."""
+    import urllib.request
+    import websocket
+    subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-into"}',
+                      '--no-first-run', '--no-default-browser-check', '--start-maximized',
+                      '--remote-debugging-port=9333', '--remote-allow-origins=*', 'about:blank'],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # The lists of a new profile need some seconds.
+    time.sleep(25)
+    pages = json.load(urllib.request.urlopen('http://127.0.0.1:9333/json'))
+    page = next(p for p in pages if p['type'] == 'page')
+    link = websocket.create_connection(page['webSocketDebuggerUrl'], timeout=1)
+    count = 0
+
+    def send(method, session=None, **params):
+        nonlocal count
+        count += 1
+        message = {'id': count, 'method': method, 'params': params}
+        if session:
+            message['sessionId'] = session
+        link.send(json.dumps(message))
+        return count
+
+    def enable(session=None):
+        for method in ('Network.enable', 'Page.enable', 'Runtime.enable'):
+            send(method, session)
+        send('Target.setAutoAttach', session, autoAttach=True, waitForDebuggerOnStart=False, flatten=True)
+
+    enable()
+    send('Page.navigate', url=address)
+    frames, kinds, shown, asked = {}, {}, {}, None
+    end = time.monotonic() + 45
+    while time.monotonic() < end:
+        if not asked and time.monotonic() > end - 20:
+            asked = send('Runtime.evaluate', awaitPromise=True, returnByValue=True, expression="""
+(async () => {
+  const load = (doc) => new Promise(done => { const s = doc.createElement('script');
+    s.src = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js?' + Math.random();
+    s.onload = () => done('LOADED'); s.onerror = () => done('blocked'); doc.head.append(s); });
+  const frame = (set) => { const f = document.createElement('iframe'); set(f); document.body.append(f); return f; };
+  const plain = frame(() => {});
+  const out = {url: location.href, main: await load(document), blank: await load(plain.contentDocument)};
+  const list = [...document.querySelectorAll('iframe')].slice(0, 40).map(f =>
+    [f.src.slice(0, 90), !!f.srcdoc, f.sandbox.value.slice(0, 40), f.id].join(' | '));
+  return JSON.stringify({...out, list}, null, 1);
+})()""")
+        try:
+            event = json.loads(link.recv())
+        except websocket.WebSocketTimeoutException:
+            continue
+        if event.get('id') == asked and asked:
+            print('ASKED', json.dumps(event.get('result', event), ensure_ascii=False).replace('\\n', '\n'), flush=True)
+        method, params, session = event.get('method'), event.get('params', {}), event.get('sessionId')
+        if method == 'Target.attachedToTarget':
+            kinds[params['sessionId']] = params['targetInfo']['type']
+            enable(params['sessionId'])
+        elif method == 'Page.frameNavigated':
+            frame = params['frame']
+            frames[frame['id']] = f"{frame['url'][:100]} origin {frame.get('securityOrigin', '')[:50]} parent {frame.get('parentId', '')[:6]}"
+        elif method == 'Page.frameAttached':
+            frames.setdefault(params['frameId'], f"NEW parent {params['parentFrameId'][:6]}")
+        elif method == 'Network.requestWillBeSent':
+            url = params['request']['url']
+            host = url.split('/')[2] if '//' in url else url[:40]
+            if re.search('doubleclick|pubmatic|amazon-ads|criteo|syndication|adnxs|rubicon|html-load|permutive', host):
+                calls = params['initiator'].get('stack', {}).get('callFrames', [])
+                shown[(params.get('frameId'), host)] = shown.get((params.get('frameId'), host), 0) + 1
+                if shown[(params.get('frameId'), host)] == 1:
+                    print('REQUEST', params.get('type'), url[:120], '\n    kind', kinds.get(session, 'page'),
+                          'document', params['documentURL'][:90], '\n    frame', (params.get('frameId') or '')[:6],
+                          frames.get(params.get('frameId')), '\n    from', params['initiator']['type'],
+                          [c['url'][:110] for c in calls[:2]], flush=True)
+    for key, value in frames.items():
+        print('FRAME', key[:6], value, flush=True)
+    link.close()
+    shot('51-into-site', 1)
+
+
 try:
-    if '--sites-only' in sys.argv:
+    if '--into-site' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        subprocess.run([sys.executable, '-m', 'pip', 'install', '--quiet', 'websocket-client==1.8.0'])
+        look_into_site('https://www.dailymail.com/ushome/index.html')
+    elif '--sites-only' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_sites()
     else:
