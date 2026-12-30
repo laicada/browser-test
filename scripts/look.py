@@ -2,7 +2,10 @@
 
 import base64
 import ctypes
+import hashlib
 import io
+import json
+import os
 import subprocess
 import sys
 import threading
@@ -18,6 +21,7 @@ from PIL import Image, ImageGrab  # noqa: E402
 
 pyautogui.FAILSAFE = False
 CHROME, FOLDER = Path(sys.argv[1]), Path(sys.argv[2])
+INSTALLER = CHROME.parent.parent / 'mini_installer.exe'
 # Middle of the ring in the window, see zentrix_style.h.
 RING = (26, 22)
 SLOW_SECONDS = 6
@@ -76,6 +80,8 @@ PAGES = {'Поля': 'seagreen', 'Маяк': 'steelblue', 'Кофе': 'sienna', 
 
 
 class Site(BaseHTTPRequestHandler):
+    ticks = []
+
     def do_GET(self):
         if self.path.startswith('/file'):
             # A file that takes about six seconds.
@@ -90,6 +96,55 @@ class Site(BaseHTTPRequestHandler):
                     time.sleep(.1)
             except OSError:
                 pass
+            return
+        if self.path.startswith('/tick'):
+            self.ticks.append(time.monotonic())
+            self.answer('text/plain', b'ok')
+            return
+        if self.path.startswith('/wav'):
+            # Forty seconds of a quiet tone.
+            size = 40 * 8000
+            head = (b'RIFF' + (36 + size).to_bytes(4, 'little') + b'WAVEfmt ' +
+                    (16).to_bytes(4, 'little') + (1).to_bytes(2, 'little') * 2 +
+                    (8000).to_bytes(4, 'little') * 2 + (1).to_bytes(2, 'little') +
+                    (8).to_bytes(2, 'little') + b'data' + size.to_bytes(4, 'little'))
+            body = head + bytes(128 + (8 if i % 20 < 10 else -8) for i in range(size))
+            self.send_response(200)
+            self.send_header('Content-Type', 'audio/wav')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except OSError:
+                pass
+            return
+        if self.path.startswith('/song'):
+            body = """<!doctype html><meta charset=utf-8><title>Song</title>
+<body style="background:#123;color:#fff;font:40px sans-serif">Click to play
+<audio id=a src=/wav loop></audio><script>
+onclick = () => a.play();
+navigator.mediaSession.metadata = new MediaMetadata({title: 'Northern Light', artist: 'Test Band'});
+navigator.mediaSession.setActionHandler('nexttrack', () => { a.currentTime = 0; });
+</script>""".encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith('/busy'):
+            self.answer('text/html', b'<title>Busy</title><script>setInterval(() => fetch("/tick?" + Math.random()), 500)</script>')
+            return
+        if self.path.startswith('/update.json'):
+            data = INSTALLER.read_bytes()
+            self.answer('application/json', json.dumps({
+                'version': '999.0.0.0', 'size': len(data),
+                'url': f'http://{self.headers["Host"]}/setup.exe',
+                'sha256': hashlib.sha256(data).hexdigest()}).encode())
+            return
+        if self.path.startswith('/setup.exe'):
+            print('The browser downloads its update', flush=True)
+            self.answer('application/octet-stream', INSTALLER.read_bytes())
             return
         if self.path.startswith(('/ads', '/own.js')):
             body = ADS_PAGE if self.path.startswith('/ads') else '/* own */'
@@ -112,6 +167,13 @@ class Site(BaseHTTPRequestHandler):
             self.wfile.write(body.encode())
         except OSError:
             pass
+
+    def answer(self, kind, body):
+        self.send_response(200)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def log_message(self, *args):
         pass
@@ -158,6 +220,139 @@ def print_pictures():
     print('PICTURES END', flush=True)
 
 
+def make_extensions(folder, profile):
+    """Two extensions, both pinned: one with a window, one that only has a menu."""
+    ids = []
+    for name, popup in (('Magenta', True), ('Plain', False)):
+        home = (folder / name).resolve()
+        home.mkdir(parents=True, exist_ok=True)
+        Image.new('RGB', (48, 48), 'magenta' if popup else 'orange').save(home / 'icon.png')
+        action = {'default_icon': 'icon.png', 'default_title': name}
+        if popup:
+            action['default_popup'] = 'popup.html'
+            (home / 'popup.html').write_text(
+                '<body style="width:220px;font:16px sans-serif"><h3>Extension</h3>It works.')
+        (home / 'manifest.json').write_text(json.dumps({
+            'manifest_version': 3, 'name': name, 'version': '1',
+            'icons': {'48': 'icon.png'}, 'action': action}))
+        path = str(home)
+        digest = hashlib.sha256((path[0].upper() + path[1:]).encode('utf-16-le')).hexdigest()[:32]
+        ids.append(''.join(chr(ord('a') + int(c, 16)) for c in digest))
+    (profile / 'Default').mkdir(parents=True, exist_ok=True)
+    (profile / 'Default' / 'Preferences').write_text(
+        json.dumps({'extensions': {'pinned_extensions': ids}}))
+    return ','.join(str((folder / name).resolve()) for name in ('Magenta', 'Plain'))
+
+
+def find_color(color, box):
+    """The middle of what has this color in a part of the screen."""
+    part = ImageGrab.grab(box).convert('RGB')
+    spots = [(i % part.width, i // part.width) for i, pixel in enumerate(part.getdata())
+             if all(abs(a - b) < 40 for a, b in zip(pixel, color))]
+    if not spots:
+        print('No such color', color, flush=True)
+        return None
+    return (box[0] + sum(x for x, _ in spots) // len(spots),
+            box[1] + sum(y for _, y in spots) // len(spots))
+
+
+def play():
+    """A program that fills the screen, like a game."""
+    code = ('import tkinter as t; w = t.Tk(); w.attributes("-fullscreen", True);'
+            'w.configure(bg="navy"); w.after(300, w.focus_force); w.after(26000, w.destroy); w.mainloop()')
+    Site.ticks.clear()
+    time.sleep(6)
+    before = len(Site.ticks)
+    game = subprocess.Popen([sys.executable, '-c', code])
+    time.sleep(2)
+    pyautogui.click(500, 400)
+    # It is noticed within five seconds.
+    time.sleep(10)
+    Site.ticks.clear()
+    time.sleep(8)
+    during = len(Site.ticks)
+    ImageGrab.grab().save(FOLDER / '31-game.png')
+    game.wait()
+    Site.ticks.clear()
+    time.sleep(6)
+    print(f'Gaming mode: the page asked {before} times in 6 s before the game, {during} in 8 s '
+          f'during it, {len(Site.ticks)} in 6 s after it', flush=True)
+
+
+def wait_for(what, condition, seconds):
+    started = time.monotonic()
+    while time.monotonic() - started < seconds:
+        if condition():
+            print(f'{what}: {time.monotonic() - started:.0f} s', flush=True)
+            return True
+        time.sleep(.5)
+    print(f'{what}: NOT in {seconds} s', flush=True)
+    return False
+
+
+def is_running(name):
+    return name in subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {name}'],
+                                  capture_output=True, text=True).stdout
+
+
+def install(site):
+    """The installer, the first launch and an update, like on a person's computer."""
+    home = Path(os.environ['LOCALAPPDATA']) / 'Zentrix'
+    installed = home / 'Application' / 'chrome.exe'
+    work = pyautogui.size()
+    # The window stands in the middle above the task bar and is 380 x 420.
+    left, top = (work[0] - 380) // 2, (work[1] - 48 - 420) // 2
+    # The first builds kept their data in the folder of Chromium.
+    old = home.parent / 'Chromium' / 'User Data'
+    for name in ('Zentrix Lists', 'Default'):
+        (old / name).mkdir(parents=True, exist_ok=True)
+    (old / 'Default' / 'kept.txt').write_text('kept')
+    setup = subprocess.Popen([str(INSTALLER), '--verbose-logging'])
+    wait_for('The installer opens', lambda: is_running('setup.exe'), 60)
+    shot('40-installer', 3)
+    pyautogui.click(left + 190, top + 366)
+    shot('40a-installer-settings', 1.5)
+    pyautogui.click(left + 190, top + 366)
+    time.sleep(1)
+    pyautogui.click(left + 190, top + 311)
+    shot('40b-installing', 1)
+    shot('40c-installing', 4)
+    for number in range(40):
+        if setup.poll() is not None or is_running('chrome.exe'):
+            break
+        shot(f'40d-installing-{number:02}', .4)
+    wait_for('The installer ends', lambda: setup.poll() is not None, 120)
+    print('The installer returned', setup.poll(), 'installed:', installed.exists(), flush=True)
+    log = Path(os.environ['TEMP']) / 'chromium_installer.log'
+    if log.exists():
+        print('INSTALLER LOG', log.read_text(errors='replace')[-5000:], flush=True)
+    print('Old data moved:', (home / 'User Data' / 'Default' / 'kept.txt').exists(), flush=True)
+    shot('41-first-launch', 4)
+    for number in range(4):
+        pyautogui.press('tab')
+        pyautogui.press('enter')
+        shot(f'41{"abcd"[number]}-first-launch', 2.5)
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+    if not installed.exists():
+        return
+    time.sleep(2)
+    subprocess.Popen([str(installed), '--lang=ru', '--force-prefers-no-reduced-motion',
+                      f'--zentrix-update-from=http://{site}/update.json', 'chrome://zentrix'])
+    time.sleep(4)
+    pyautogui.moveTo(500, 500)
+    pyautogui.scroll(-2600)
+    shot('42-updating', 1)
+    new = installed.with_name('new_chrome.exe')
+    wait_for('The update is there', new.exists, 120)
+    shot('42a-updated', 4)
+    print(sorted(p.name for p in installed.parent.iterdir()), flush=True)
+    pyautogui.hotkey('ctrl', 'shift', 'w')
+    wait_for('The new version replaces the old one', lambda: not new.exists(), 30)
+    subprocess.Popen([str(installed), '--lang=ru'])
+    shot('42b-after-the-update', 5)
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+
+
 def main():
     FOLDER.mkdir(parents=True, exist_ok=True)
     server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
@@ -178,7 +373,11 @@ def main():
     profile = FOLDER.parent / 'look-profile'
     profile.mkdir(parents=True, exist_ok=True)
     (profile / 'Local State').write_text('{"internal_only_uis_enabled": true}')
-    start('--window-position=0,0', '--window-size=1000,700', f'http://{site}/0')
+    added = make_extensions(FOLDER.parent / 'look-extensions', profile)
+    start(f'--load-extension={added}',
+          '--disable-features=DisableLoadExtensionCommandLineSwitch',
+          '--enable-features=CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/2s',
+          '--window-position=0,0', '--window-size=1000,700', f'http://{site}/0')
     # The first page of a new profile may stay blank until it is reloaded.
     time.sleep(10)
     pyautogui.hotkey('f5')
@@ -361,6 +560,79 @@ def main():
         key('enter')
         shot(name, 14)
     key('ctrl', 'w')
+    # Extensions right of the tabs.
+    strip = (500, 0, 1000, 44)
+    shot('30-extensions')
+    spot = find_color((255, 0, 255), strip)
+    if spot:
+        pyautogui.click(*spot)
+        shot('30a-extension-window', 2)
+        key('esc')
+        pyautogui.rightClick(*spot)
+        shot('30b-extension-menu')
+        key('esc')
+    start(f'http://{site}/busy')
+    time.sleep(2)
+    key('ctrl', '1')
+    play()
+    key('ctrl', 'l')
+    pyautogui.write('bus', interval=.1)
+    shot('32-open-tab-found', 2)
+    key('esc')
+    # A second room with two pages, and back.
+    ring('right')
+    shot('35-menu-with-rooms')
+    # The items lie on a circle around the ring.
+    pyautogui.click(RING[0] + 183, RING[1] + 170)
+    shot('35a-rooms')
+    key('esc')
+    key('esc')
+    ring('right')
+    time.sleep(1)
+    for step in range(4):
+        key('down')
+    key('enter')
+    time.sleep(.6)
+    shot('35c-rooms-from-keyboard', .4)
+    key('down')
+    key('enter')
+    time.sleep(.5)
+    pyautogui.write('Games', interval=.05)
+    shot('35d-room-name', .4)
+    key('enter')
+    shot('35e-new-room', 2)
+    pyautogui.write(f'{site}/3', interval=.02)
+    key('enter')
+    time.sleep(2)
+    key('ctrl', 't')
+    pyautogui.write(f'{site}/2', interval=.02)
+    key('enter')
+    shot('35f-room-with-tabs', 2)
+    pyautogui.click(180, 22, button='right')
+    shot('35g-move-to-room')
+    key('esc')
+    burst('35h-switch', lambda: key('ctrl', 'shift', '1'))
+    shot('35i-first-room', 2)
+    key('ctrl', 'shift', '2')
+    shot('35j-second-room', 2)
+    # Music goes on in the other room, the menu has its buttons.
+    key('ctrl', 't')
+    pyautogui.write(f'{site}/song', interval=.02)
+    key('enter')
+    time.sleep(2)
+    pyautogui.click(600, 500)
+    time.sleep(1)
+    key('ctrl', 'shift', '1')
+    time.sleep(2)
+    ring('right')
+    shot('36-player', 1.5)
+    key('esc')
+    ring('middle')
+    time.sleep(1)
+    ring('right')
+    shot('36a-player-paused', 1.5)
+    key('esc')
+    time.sleep(1)
     # Puts three tabs to sleep.
     key('ctrl', 'l')
     pyautogui.write('chrome://discards', interval=.02)
@@ -383,10 +655,49 @@ def main():
     key('f11')
     shot('23-full-screen', 2)
     key('f11')
+    # Closing the window has to end the browser, and both rooms come back.
+    key('ctrl', 'shift', 'w')
+    time.sleep(6)
+    running = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq chrome.exe'],
+                             capture_output=True, text=True).stdout
+    print('Ended after closing:', 'chrome.exe' not in running, flush=True)
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+    start()
+    shot('35k-rooms-after-restart', 8)
+    key('ctrl', 'shift', '2')
+    shot('35l-second-room-after-restart', 3)
     running = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq chrome.exe'],
                              capture_output=True, text=True).stdout
     print('Still running:', 'chrome.exe' in running, flush=True)
     subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+    # A screen with larger letters, and a private window.
+    subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-large"}',
+                      '--no-first-run', '--no-default-browser-check', '--lang=ru',
+                      '--force-prefers-no-reduced-motion', '--force-device-scale-factor=1.5',
+                      '--start-maximized', f'http://{site}/1', *sys.argv[3:]],
+                     stdout=log, stderr=log)
+    shot('33-large', 8)
+    key('ctrl', 'l')
+    shot('33a-large-line')
+    key('esc')
+    pyautogui.click(39, 33, button='right')
+    shot('33b-large-menu')
+    key('esc')
+    key('ctrl', 't')
+    shot('33c-large-new-tab', 2)
+    key('ctrl', 'shift', 'n')
+    shot('34-private', 3)
+    pyautogui.write(f'{site}/2', interval=.02)
+    key('enter')
+    time.sleep(2)
+    key('ctrl', 'l')
+    shot('34a-private-line')
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+    if INSTALLER.exists():
+        try:
+            install(site)
+        except Exception as error:  # The other pictures are worth keeping.
+            print('The installer scenes failed:', repr(error), flush=True)
     if 'chrome.exe' not in running:
         raise SystemExit('The browser crashed')
 

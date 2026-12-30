@@ -23,6 +23,7 @@ DEPOT_TOOLS = ROOT / 'depot_tools'
 PACK = Path('D:/pack')
 DIST = Path('D:/dist')
 PATCH = REPO / 'patches' / 'zentrix.patch'
+VERSION = 'chrome/VERSION'
 # Lives in the build folder, so it travels with the checkpoint.
 PATCH_TIMES = OUT / 'zentrix_times.json'
 
@@ -214,9 +215,11 @@ def apply_patch():
     stages and runs only build again what has really changed.
     """
     run(['git', 'apply', '--whitespace=nowarn', PATCH], cwd=SRC)
+    number_version()
     listing = run(['git', 'apply', '--numstat', '-z', PATCH], cwd=SRC,
                   capture_output=True, text=True, encoding='utf-8').stdout
     patched = {line.split('\t')[2] for line in listing.split('\0') if line}
+    patched.add(VERSION)
     old = json.loads(PATCH_TIMES.read_text(encoding='utf-8')) if PATCH_TIMES.exists() else {}
     new = {}
     now = int(time.time())
@@ -233,6 +236,23 @@ def apply_patch():
     PATCH_TIMES.write_text(json.dumps(new, indent=1), encoding='utf-8')
     changed = sum(entry['time'] == now for entry in new.values())
     summary(f'Patched {len(patched)} files, {changed} of them changed since the last stage')
+
+
+def number_version():
+    """Puts the number of our build into the last part of the version.
+
+    160.0.8195.45 becomes 160.0.8195.4507 in build 7. So every build is newer than
+    the ones before it, also after a step to the next version of Chromium.
+    """
+    build = json.loads((REPO / 'trial.json').read_text(encoding='utf-8'))['build']
+    if not 0 < build < 100:
+        raise SystemExit('The build must be from 1 to 99, a new Chromium starts from 1 again')
+    path = SRC / VERSION
+    lines = path.read_text(encoding='utf-8').splitlines()
+    lines = [f'PATCH={int(line[6:]) * 100 + build}' if line.startswith('PATCH=') else line
+             for line in lines]
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+    summary('Version ' + '.'.join(line.split('=')[1] for line in lines))
 
 
 def disk_summary():

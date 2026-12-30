@@ -89,7 +89,7 @@ jobs:
       - name: Take screenshots
         if: steps.build.outputs.state == 'finished'
         continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 26
         run: |
           python -m pip install --quiet --disable-pip-version-check pyautogui==0.9.54 pillow
           python scripts/look.py D:/dist/Chrome-bin/chrome.exe D:/look
