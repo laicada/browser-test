@@ -139,6 +139,29 @@ def dump(name):
     sys.stdout.flush()
 
 
+def watch_start(name, *pages):
+    """The first minute after a start, second by second."""
+    start(*pages)
+    began, row = time.monotonic(), []
+    while time.monotonic() < began + 75:
+        sizes = {}
+        for process in psutil.process_iter(['name']):
+            if process.info['name'] == 'chrome.exe':
+                try:
+                    first = not any(p.startswith('--type=') for p in process.cmdline())
+                    sizes[process.pid] = (first, process.memory_full_info().uss / MB)
+                except psutil.Error:
+                    pass
+        row.append((time.monotonic() - began, len(sizes), sum(v for f, v in sizes.values() if f),
+                    sum(v for _, v in sizes.values())))
+        time.sleep(1 if len(row) < 30 else 4)
+    print(f'START {KIND} | {name} | highest {max(r[3] for r in row):.0f} MB, at the end {row[-1][3]:.0f} MB, '
+          f'main process highest {max(r[2] for r in row):.0f} MB, at the end {row[-1][2]:.0f} MB', flush=True)
+    print('   seconds:processes:main:all ' + ' '.join(f'{t:.0f}:{n}:{m:.0f}:{a:.0f}' for t, n, m, a in row), flush=True)
+    measure(name)
+    stop()
+
+
 def attempt(action, *arguments):
     try:
         action(*arguments)
@@ -155,6 +178,12 @@ def main():
     if KIND.endswith('no-ads-rules'):
         (profile / 'Preferences').write_text(json.dumps(
             {'profile': {'default_content_setting_values': {'ads': 1}}}))
+    if KIND.endswith('-start'):
+        watch_start('first start', 'about:blank')
+        watch_start('second start', 'about:blank')
+        watch_start('third start', 'about:blank')
+        watch_start('start with 4 real sites', *SITES[:4])
+        return
     # A new profile gets its lists and other parts in the first minute.
     start('about:blank')
     time.sleep(60)
