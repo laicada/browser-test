@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -702,7 +703,43 @@ def main():
         raise SystemExit('The browser crashed')
 
 
+SITES = ('https://www.dailymail.co.uk/', 'https://www.cnn.com/', 'https://www.forbes.com/',
+         'https://lenta.ru/', 'https://www.pravda.com.ua/', 'https://www.speedtest.net/',
+         'https://www.independent.co.uk/', 'https://ria.ru/')
+
+
+def look_at_sites():
+    """Real sites with ads, and every address that they still load."""
+    for number, address in enumerate(SITES):
+        name = address.split('/')[2]
+        net = FOLDER.parent / f'net-{number}.json'
+        subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-sites"}',
+                          '--no-first-run', '--no-default-browser-check', '--lang=ru',
+                          '--start-maximized', f'--log-net-log={net}', address],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shot(f'50-site-{number}-{name}', 14 if number else 25)
+        pyautogui.moveTo(500, 400)
+        for _ in range(3):
+            pyautogui.scroll(-900)
+            time.sleep(1.5)
+        shot(f'50-site-{number}-{name}-lower', 3)
+        subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+        time.sleep(1.5)
+        found = dict.fromkeys(re.findall(r'"url":"(https?://[^"]{1,170})',
+                                         net.read_text(errors='replace')))
+        hosts = {}
+        for url in found:
+            hosts.setdefault(url.split('/')[2], []).append(url)
+        print('SITE', name, len(found), flush=True)
+        for host, urls in sorted(hosts.items()):
+            print('  HOST', host, len(urls), *urls[:6 if name.split('.')[-3 if name.endswith('.uk') else -2] in host else 2], flush=True)
+
+
 try:
-    main()
+    if '--sites-only' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_at_sites()
+    else:
+        main()
 finally:
     print_pictures()
