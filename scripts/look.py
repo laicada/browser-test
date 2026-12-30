@@ -902,6 +902,52 @@ def look_into_site(address):
     shot('51-into-site', 1)
 
 
+def look_at_keys():
+    """Do the keys of the rooms reach the browser, and from where."""
+    page = FOLDER / 'keys.html'
+    page.write_text("""<!doctype html><title>Keys</title><body style="font:20px sans-serif"><script>
+onkeydown = e => document.body.append(`${e.key} ${e.code} ${e.keyCode} ctrl ${e.ctrlKey} shift ${e.shiftKey}`,
+                                      document.createElement('br'));
+</script>""", encoding='utf-8')
+    key = pyautogui.hotkey
+    subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-keys"}', '--no-first-run',
+                      '--no-default-browser-check', '--lang=ru', '--start-maximized', page.as_uri()])
+    time.sleep(12)
+    pyautogui.click(*RING, button='right')
+    time.sleep(1.5)
+    pyautogui.click(RING[0] + 213, RING[1] + 197)
+    time.sleep(1.5)
+    key('down')
+    key('down')
+    key('enter')
+    time.sleep(1)
+    pyautogui.write('Games', interval=.05)
+    key('enter')
+    time.sleep(3)
+    shot('70-second-room', 0)
+    key('ctrl', 'shift', '1')
+    shot('70a-from-a-new-tab', 3)
+    pyautogui.click(600, 600)
+    key('ctrl', 'shift', '2')
+    shot('70b-from-a-page', 3)
+    key('ctrl', 'shift', '1')
+    time.sleep(2)
+    pyautogui.click(600, 600)
+    time.sleep(1)
+    pyautogui.click(180, 22, button='right')
+    shot('70c-tab-menu', 2)
+    key('esc')
+    time.sleep(1)
+    key('ctrl', 'shift', 'a')
+    shot('70d-ctrl-shift-a', 2)
+    key('esc')
+    pyautogui.click(600, 600)
+    key('ctrl', '1')
+    key('ctrl', 'shift', 'num2')
+    shot('70e-page', 2)
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+
+
 def look_again():
     """What the long run could not show: rooms, the way out, a film in its small window."""
     server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
@@ -998,6 +1044,9 @@ try:
     if '--again' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_again()
+    elif '--keys' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_at_keys()
     elif '--into-site' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         subprocess.run([sys.executable, '-m', 'pip', 'install', '--quiet', 'websocket-client==1.8.0'])
