@@ -961,6 +961,11 @@ onkeydown = e => document.body.append(`${e.key} ${e.code} ${e.keyCode} ctrl ${e.
     key('ctrl', '1')
     key('ctrl', 'shift', 'num2')
     shot('70e-page', 2)
+    key('ctrl', 't')
+    time.sleep(1)
+    pyautogui.write('chrome://histograms/Browser.Shortcuts.TriggeredCommandId', interval=.02)
+    key('enter')
+    shot('70f-commands', 4)
     subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
 
 
