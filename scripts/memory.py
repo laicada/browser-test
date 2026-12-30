@@ -194,7 +194,6 @@ def main():
         return
     if KIND.endswith('-restart'):
         # The tabs of the last time come back.
-        (profile / 'Preferences').write_text(json.dumps({'session': {'restore_on_startup': 1}}))
         watch_start('first start', 'about:blank')
         start(*SITES)
         time.sleep(60)
@@ -204,7 +203,7 @@ def main():
         link.send(json.dumps({'id': 1, 'method': 'Browser.close'}))
         time.sleep(12)
         stop()
-        watch_start('start with the 10 tabs of the last time')
+        watch_start('start with the 10 tabs of the last time', '--restore-last-session')
         return
     # A new profile gets its lists and other parts in the first minute.
     start('about:blank')

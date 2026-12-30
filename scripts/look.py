@@ -81,6 +81,25 @@ document.getElementById('open').onclick = () => {
 PAGES = {'Поля': 'seagreen', 'Маяк': 'steelblue', 'Кофе': 'sienna', 'Лес': 'darkolivegreen'}
 
 
+FILM = b'''<!doctype html><title>Film</title>
+<body style="background:#fff"><canvas id=c width=640 height=360></canvas><video id=v loop controls></video>
+<script>
+const p = c.getContext('2d'); let n = 0;
+setInterval(() => { p.fillStyle = '#134'; p.fillRect(0, 0, 640, 360); p.fillStyle = '#fc6';
+  p.beginPath(); p.arc(320 + 200 * Math.cos(n / 20), 180, 60, 0, 7); p.fill(); n++; }, 40);
+onclick = () => {
+  onclick = null;
+  const audio = new AudioContext(), tone = audio.createOscillator(), out = audio.createMediaStreamDestination();
+  tone.connect(out); tone.start();
+  const film = new MediaRecorder(new MediaStream([...c.captureStream(25).getTracks(), ...out.stream.getTracks()]));
+  const parts = [];
+  film.ondataavailable = e => parts.push(e.data);
+  film.onstop = () => { c.remove(); v.src = URL.createObjectURL(new Blob(parts, {type: film.mimeType})); v.play(); };
+  film.start(); setTimeout(() => film.stop(), 6000);
+};
+</script>'''
+
+
 class Site(BaseHTTPRequestHandler):
     ticks = []
 
@@ -145,23 +164,7 @@ navigator.mediaSession.setActionHandler('nexttrack', () => { a.currentTime = 0; 
             return
         if self.path.startswith('/film'):
             # Films six seconds of a moving circle with a tone, then plays that.
-            self.answer('text/html; charset=utf-8', b'''<!doctype html><title>Film</title>
-<body style="background:#fff"><canvas id=c width=640 height=360></canvas><video id=v loop controls></video>
-<script>
-const p = c.getContext('2d'); let n = 0;
-setInterval(() => { p.fillStyle = '#134'; p.fillRect(0, 0, 640, 360); p.fillStyle = '#fc6';
-  p.beginPath(); p.arc(320 + 200 * Math.cos(n / 20), 180, 60, 0, 7); p.fill(); n++; }, 40);
-onclick = () => {
-  onclick = null;
-  const audio = new AudioContext(), tone = audio.createOscillator(), out = audio.createMediaStreamDestination();
-  tone.connect(out); tone.start();
-  const film = new MediaRecorder(new MediaStream([...c.captureStream(25).getTracks(), ...out.stream.getTracks()]));
-  const parts = [];
-  film.ondataavailable = e => parts.push(e.data);
-  film.onstop = () => { c.remove(); v.src = URL.createObjectURL(new Blob(parts, {type: film.mimeType})); v.play(); };
-  film.start(); setTimeout(() => film.stop(), 6000);
-};
-</script>''')
+            self.answer('text/html; charset=utf-8', FILM)
             return
         if self.path.startswith('/busy'):
             self.answer('text/html', b'<title>Busy</title><script>setInterval(() => fetch("/tick?" + Math.random()), 500)</script>')
@@ -899,8 +902,103 @@ def look_into_site(address):
     shot('51-into-site', 1)
 
 
+def look_again():
+    """What the long run could not show: rooms, the way out, a film in its small window."""
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    site = f'127.0.0.1:{server.server_port}'
+    profile = FOLDER.parent / 'look-again'
+    log = (FOLDER / 'browser.log').open('wb')
+    (FOLDER / 'film.html').write_bytes(FILM)
+    key = pyautogui.hotkey
+
+    def start(*pages):
+        subprocess.Popen([str(CHROME), f'--user-data-dir={profile}', '--no-first-run',
+                          '--no-default-browser-check', '--lang=ru', '--enable-logging=stderr',
+                          '--force-prefers-no-reduced-motion', '--start-maximized', *pages],
+                         stdout=log, stderr=log)
+
+    def open_page(address):
+        key('ctrl', 't')
+        time.sleep(1)
+        pyautogui.write(address, interval=.02)
+        key('enter')
+        time.sleep(2)
+
+    def ring(button='right', wait=1.5):
+        time.sleep(1)
+        pyautogui.click(*RING, button=button)
+        time.sleep(wait)
+
+    def leave(name):
+        key('ctrl', 'shift', 'w')
+        wait_for(f'{name}: the browser ends', lambda: not is_running('chrome.exe'), 20)
+        state = json.loads((profile / 'Default' / 'Preferences').read_text(encoding='utf-8'))
+        print(f'{name}: exit type', state.get('profile', {}).get('exit_type'), 'crash reports',
+              [p.name for p in profile.glob('Crashpad/reports/*')], flush=True)
+        subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+
+    start(f'http://{site}/0')
+    time.sleep(12)
+    open_page(f'{site}/1')
+    leave('Without rooms')
+    start(f'http://{site}/2')
+    shot('60-second-start', 6)
+    open_page(f'{site}/3')
+    ring()
+    shot('61-menu', 0)
+    # Its fourth item.
+    pyautogui.click(RING[0] + 213, RING[1] + 197)
+    shot('61a-rooms', 1.5)
+    key('down')
+    key('down')
+    key('enter')
+    time.sleep(1)
+    pyautogui.write('Games', interval=.05)
+    shot('61b-name', .5)
+    key('enter')
+    shot('61c-new-room', 3)
+    open_page(f'{site}/4')
+    open_page(f'{site}/song')
+    pyautogui.click(600, 500)
+    shot('61d-second-room', 2)
+    key('ctrl', 'shift', '1')
+    shot('61e-first-room', 3)
+    ring()
+    shot('62-player', 0)
+    key('esc')
+    ring('middle')
+    ring()
+    shot('62a-player-paused', 0)
+    pyautogui.click(RING[0] + 213, RING[1] + 197)
+    shot('62b-rooms', 1.5)
+    key('esc')
+    time.sleep(1)
+    pyautogui.click(180, 22, button='right')
+    shot('62c-tab-menu', 1.5)
+    key('esc')
+    time.sleep(1)
+    open_page((FOLDER / 'film.html').as_uri())
+    pyautogui.click(600, 600)
+    shot('63-film', 10)
+    key('ctrl', '1')
+    shot('63a-film-in-small-window', 4)
+    key('ctrl', '9')
+    shot('63b-film-back', 3)
+    leave('With rooms')
+    start()
+    shot('64-after-restart', 8)
+    key('ctrl', 'shift', '2')
+    shot('64a-second-room', 3)
+    leave('After restart')
+    print((FOLDER / 'browser.log').read_text(errors='replace')[-6000:], flush=True)
+
+
 try:
-    if '--into-site' in sys.argv:
+    if '--again' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_again()
+    elif '--into-site' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         subprocess.run([sys.executable, '-m', 'pip', 'install', '--quiet', 'websocket-client==1.8.0'])
         look_into_site('https://www.dailymail.com/ushome/index.html')
