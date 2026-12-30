@@ -28,6 +28,50 @@ PAGE = '''<!doctype html><html lang="ru"><meta charset="utf-8"><title>{title}</t
 <style>body{{font:17px/1.6 Segoe UI,sans-serif;margin:0;background:#f4f1ea;color:#222}}
 header{{background:{color};color:#fff;padding:60px 90px;font-size:42px}}main{{padding:30px 90px;max-width:700px}}</style>
 <header>{title}</header><main><p>{text}</p><p>{text}</p><p>{text}</p></main></html>'''
+# Says itself what of it was blocked.
+ADS_PAGE = '''<!doctype html><html lang="ru"><meta charset="utf-8"><title>Реклама</title>
+<style>body{font:17px/1.7 Segoe UI,sans-serif;margin:40px 90px;background:#f4f1ea;color:#222}
+.cookie-banner,.late{background:#c33;color:#fff;padding:14px;margin:8px 0}video{display:block;background:#999}</style>
+<h1>Проверка блокировки</h1><ol id="out"></ol>
+<aside class="cookie-banner">Мы используем cookie</aside><div id="late"></div>
+<video id="film" autoplay muted playsinline width="160" height="90"></video>
+<p><button id="open" style="font-size:20px;padding:14px 30px">Открыть рекламное окно</button></p>
+<script>
+window.say = (name, good, text) => { const li = document.createElement('li');
+  li.textContent = `${good ? 'OK' : 'ПЛОХО'}: ${name}: ${text}`; li.style.color = good ? '#165' : '#b00';
+  document.getElementById('out').append(li); };
+const load = (name, src, wanted) => { const s = document.createElement('script'); s.src = src;
+  s.onload = () => say(name, wanted, 'загрузился'); s.onerror = () => say(name, !wanted, 'не загрузился');
+  document.head.append(s); };
+load('рекламный скрипт', 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', false);
+load('слежка', 'https://www.google-analytics.com/analytics.js', false);
+load('слежка Яндекса', 'https://mc.yandex.ru/metrika/tag.js', false);
+load('обычный скрипт', 'https://code.jquery.com/jquery-3.7.1.min.js', true);
+load('свой скрипт', '/own.js', true);
+const hidden = selector => getComputedStyle(document.querySelector(selector)).display === 'none';
+say('окно про cookie', hidden('.cookie-banner'), hidden('.cookie-banner') ? 'скрыто' : 'видно');
+setTimeout(() => {
+  document.getElementById('late').innerHTML = '<div id="cookie-banner" class="late">Поздний баннер</div>';
+  requestAnimationFrame(() => say('поздний баннер', hidden('#cookie-banner'), hidden('#cookie-banner') ? 'скрыт' : 'виден'));
+  Notification.requestPermission().then(p => say('уведомления', p === 'denied', p));
+}, 700);
+const frame = document.createElement('iframe'); frame.width = 200; frame.height = 40;
+frame.srcdoc = `<script src="/own.js" onload="parent.say('свой скрипт во вложенной странице', true, 'загрузился')" onerror="parent.say('свой скрипт во вложенной странице', false, 'не загрузился')"><\\/script>`;
+document.body.append(frame);
+(async () => {
+  const canvas = document.createElement('canvas'); canvas.width = 160; canvas.height = 90;
+  const c = canvas.getContext('2d'); let n = 0;
+  const timer = setInterval(() => { c.fillStyle = `hsl(${n * 20} 60% 50%)`; c.fillRect(0, 0, 160, 90); n++; }, 40);
+  const recorder = new MediaRecorder(canvas.captureStream(25), {mimeType: 'video/webm'}); const parts = [];
+  recorder.ondataavailable = e => parts.push(e.data);
+  recorder.onstop = () => { clearInterval(timer); film.src = URL.createObjectURL(new Blob(parts, {type: 'video/webm'})); film.loop = true;
+    setTimeout(() => say('видео до клика', film.paused, film.paused ? 'ждёт' : 'играет'), 900); };
+  recorder.start(); setTimeout(() => recorder.stop(), 1000);
+})();
+document.getElementById('open').onclick = () => {
+  const w = window.open('POPUP'); say('рекламное окно', !w, w ? 'открылось' : 'не открылось');
+  setTimeout(() => say('видео после клика', !film.paused, film.paused ? 'стоит' : 'играет'), 900); };
+</script></html>'''.replace('POPUP', 'https://hiasor.com/')
 PAGES = {'Поля': 'seagreen', 'Маяк': 'steelblue', 'Кофе': 'sienna', 'Лес': 'darkolivegreen'}
 
 
@@ -46,6 +90,14 @@ class Site(BaseHTTPRequestHandler):
                     time.sleep(.1)
             except OSError:
                 pass
+            return
+        if self.path.startswith(('/ads', '/own.js')):
+            body = ADS_PAGE if self.path.startswith('/ads') else '/* own */'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8'
+                             if self.path.startswith('/ads') else 'text/javascript')
+            self.end_headers()
+            self.wfile.write(body.encode())
             return
         number = int(self.path.strip('/')) if self.path.strip('/').isdigit() else 0
         if self.path.startswith('/slow'):
@@ -69,6 +121,16 @@ def shot(name, wait=1.2):
     time.sleep(wait)
     ImageGrab.grab().save(FOLDER / f'{name}.png')
     print(name, flush=True)
+
+
+def click_shield():
+    """The first icon right of the address in the unfolded line."""
+    line = ImageGrab.grab((300, 14, 715, 31)).convert('L')
+    lit = [x for x in range(line.width)
+           if max(line.crop((x, 0, x + 1, line.height)).getdata()) > 90]
+    end = next((b for b, c in zip(lit, lit[1:]) if c - b > 9), lit[-1])
+    print('shield at', 300 + lit[0], 300 + end, flush=True)
+    pyautogui.click(300 + (lit[0] + end) // 2, 22)
 
 
 def burst(name, action, count=16):
@@ -273,6 +335,32 @@ def main():
     pyautogui.rightClick(110, 22)
     shot('27c-tab-menu')
     key('esc')
+    # Ads. The lists have rules for sites with a name, not for bare addresses.
+    named = f'zentrix.localhost:{server.server_port}'
+    key('ctrl', 't')
+    time.sleep(1)
+    pyautogui.write(f'{named}/ads', interval=.02)
+    key('enter')
+    shot('28-ads-page', 5)
+    pyautogui.press('tab')
+    pyautogui.press('space')
+    shot('28a-ads-page-clicked', 2)
+    key('ctrl', 'l')
+    shot('28b-shield')
+    click_shield()
+    shot('28c-allowed-on-this-site', 6)
+    key('ctrl', 'l')
+    shot('28d-shield-off')
+    click_shield()
+    time.sleep(3)
+    for name, address in (('29-youtube', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'),
+                          ('29a-search', 'https://www.google.com/search?q=buy+laptop&hl=en'),
+                          ('29b-news', 'https://www.dailymail.co.uk/')):
+        key('ctrl', 'l')
+        pyautogui.write(address, interval=.01)
+        key('enter')
+        shot(name, 14)
+    key('ctrl', 'w')
     # Puts three tabs to sleep.
     key('ctrl', 'l')
     pyautogui.write('chrome://discards', interval=.02)
