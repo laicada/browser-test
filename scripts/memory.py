@@ -184,6 +184,14 @@ def main():
         watch_start('third start', 'about:blank')
         watch_start('start with 4 real sites', *SITES[:4])
         return
+    if KIND.endswith('-sites'):
+        watch_start('first start', 'about:blank')
+        start(*SITES)
+        for seconds in (45, 45, 60, 120):
+            time.sleep(seconds)
+            measure(f'10 real sites, {seconds} s later')
+        stop()
+        return
     # A new profile gets its lists and other parts in the first minute.
     start('about:blank')
     time.sleep(60)
