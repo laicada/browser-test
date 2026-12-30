@@ -16,6 +16,9 @@ LISTS = [
     'uBlockOrigin/uAssetsCDN/main/thirdparties/easylist-cookies.txt',
     'dimisa-RUAdList/RUAdListCDN/main/lists/ruadlist.ubo.min.txt',
     'uBlockOrigin/uAssets/master/filters/unbreak.txt',
+    'uBlockOrigin/uAssetsCDN/main/filters/filters.min.txt',
+    'uBlockOrigin/uAssetsCDN/main/filters/privacy.min.txt',
+    'uBlockOrigin/uAssetsCDN/main/filters/quick-fixes.min.txt',
 ]
 SEPARATOR = '\n!=== zentrix ===\n'
 

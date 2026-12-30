@@ -2,6 +2,7 @@
 
 import base64
 import ctypes
+import glob
 import hashlib
 import io
 import json
@@ -118,6 +119,15 @@ class Site(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             except OSError:
                 pass
+            return
+        if self.path.startswith('/whole'):
+            # Takes the whole screen, as a player does.
+            body = '''<!doctype html><meta charset=utf-8><title>Whole</title>
+<body style="margin:0;height:100vh;box-sizing:border-box;border:12px solid #e33;background:#226;color:#fff;font:40px sans-serif">
+All four red edges must be seen<script>
+onclick = () => document.documentElement.requestFullscreen();
+</script>'''
+            self.answer('text/html', body.encode())
             return
         if self.path.startswith('/song'):
             body = """<!doctype html><meta charset=utf-8><title>Song</title>
@@ -462,6 +472,12 @@ def main():
     shot('18b-new-tab-clicked-outside')
     pyautogui.write('ma', interval=.1)
     shot('18c-new-tab-typing', 2)
+    key('ctrl', 'a')
+    pyautogui.write('20% of 500', interval=.05)
+    shot('18ca-sum', 2)
+    key('ctrl', 'a')
+    pyautogui.write('settin', interval=.05)
+    shot('18cb-page-of-browser', 2)
     key('esc')
     shot('18d-new-tab-escape')
     burst('18e-new-tab-menu', lambda: pyautogui.click(*middle, button='right'))
@@ -548,6 +564,13 @@ def main():
     pyautogui.move(30, 60)
     shot('27a-page-menu-hovered', .5)
     key('esc')
+    # The picture of the whole page: the fifth row of the menu.
+    pyautogui.rightClick(600, 250)
+    time.sleep(1)
+    pyautogui.click(660, 413)
+    shot('27aa-page-shot-taken', 4)
+    for file in glob.glob(os.path.expanduser('~/Downloads/*.png')):
+        print('Page shot', ascii(os.path.basename(file)), os.path.getsize(file), flush=True)
     pyautogui.doubleClick(200, 400)
     pyautogui.rightClick(200, 400)
     shot('27b-selection-menu')
@@ -700,6 +723,18 @@ def main():
     shot('23d-full-screen-line', 1)
     key('esc')
     shot('23e-full-screen-line-closed', 1)
+    # A page takes the screen while the tabs are out: they have to go.
+    key('ctrl', 'l')
+    pyautogui.write(f'{site}/whole', interval=.02)
+    key('enter')
+    time.sleep(2)
+    pyautogui.moveTo(700, 0)
+    time.sleep(1)
+    pyautogui.click(700, 60)
+    pyautogui.moveTo(700, 0)
+    shot('23ea-page-has-the-screen', 5)
+    key('esc')
+    shot('23eb-back-in-full-screen', 2)
     # The middle one of the three window buttons leads out.
     pyautogui.moveTo(700, 0)
     time.sleep(1)
