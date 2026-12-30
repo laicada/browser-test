@@ -1,6 +1,6 @@
 {
   "chromium_version": "160.0.8195.45",
-  "first_stage_minutes": 285,
+  "first_stage_minutes": 284,
   "stage_minutes": 285,
   "resume_run": "52575321117",
   "resume_checkpoint": "checkpoint-1",

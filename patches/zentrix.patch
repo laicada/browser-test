@@ -6330,3 +6330,41 @@ index 8effd2c..d1b0287 100644
    registry->RegisterBooleanPref(kTabFreezingEnabled, true);
    registry->RegisterBooleanPref(kPerformanceInterventionNotificationEnabled,
                                  true);
+diff --git a/ui/native_theme/native_theme.cc b/ui/native_theme/native_theme.cc
+index 02e2c03..275eaf9 100644
+--- a/ui/native_theme/native_theme.cc
++++ b/ui/native_theme/native_theme.cc
+@@ -421,6 +421,7 @@ void NativeTheme::PaintMenuItemBackground(
+     const MenuItemExtraParams& extra_params) const {
+   const SkScalar radius = SkIntToScalar(extra_params.corner_radius);
+   cc::PaintFlags flags;
++  flags.setAntiAlias(true);
+   const ColorId id = (state == kHovered)
+ #if BUILDFLAG(IS_CHROMEOS)
+                          ? kColorAshSystemUIMenuItemBackgroundSelected
+diff --git a/ui/views/controls/menu/menu_config.cc b/ui/views/controls/menu/menu_config.cc
+index 3328ae0..94a1c1a 100644
+--- a/ui/views/controls/menu/menu_config.cc
++++ b/ui/views/controls/menu/menu_config.cc
+@@ -97,11 +97,18 @@ void MenuConfig::InitCommon() {
+   menu_horizontal_border_size = 0;
+   submenu_horizontal_overlap = 0;
+   item_vertical_margin = 6;
+-  item_horizontal_border_padding = 12;
++  item_horizontal_border_padding = 8;
+   arrow_size = 16;
+-  separator_height = 17;
++  separator_height = 13;
++  separator_horizontal_border_padding = 12;
+   separator_spacing_height = 4;
+-  use_outer_border = false;
++  // Black menus lie on a black window, so they need an edge.
++  use_outer_border = true;
++  corner_radius = auxiliary_corner_radius = 16;
++  item_corner_radius = 10;
++  minimum_text_item_height = 32;
++  menu_horizontal_border_size = 6;
++  rounded_menu_vertical_border_size = 6;
+ }
+ 
+ // static
