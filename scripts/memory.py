@@ -199,8 +199,12 @@ def main():
         start(*SITES)
         time.sleep(60)
         measure('10 real sites')
-        # Closed through DevTools, the browser would forget its tabs.
+        # Closed through DevTools, the browser would forget its tabs. After a
+        # crash it only offers them, so this has to look like a proper end.
         stop()
+        saved = json.loads((profile / 'Preferences').read_text(encoding='utf-8'))
+        saved['profile']['exit_type'] = 'Normal'
+        (profile / 'Preferences').write_text(json.dumps(saved), encoding='utf-8')
         watch_start('start with the 10 tabs of the last time', '--restore-last-session')
         return
     # A new profile gets its lists and other parts in the first minute.
