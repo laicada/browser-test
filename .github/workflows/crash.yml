@@ -1,0 +1,67 @@
+# Names the functions in which a finished build crashes. Links it again with a map
+# of its functions, so the patch here has to be the one that the build was made of.
+name: Look into a crash
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths: [crash.json]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  crash:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.12' }
+      - id: settings
+        shell: pwsh
+        run: |
+          $crash = Get-Content crash.json | ConvertFrom-Json
+          if ($crash.run -notmatch '^\d+$') { throw 'Bad crash.json' }
+          "run=$($crash.run)" >> $env:GITHUB_OUTPUT
+      - name: Set up the machine
+        shell: pwsh
+        run: ./scripts/setup.ps1
+      - uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc # v1.5
+        with:
+          minimum-size: 16GB
+          maximum-size: 56GB
+          disk-root: 'D:'
+      - name: Download the browser
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zentrix-win-x64
+          path: D:/dist
+          run-id: ${{ steps.settings.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Crash it
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pyautogui==0.9.54 pillow
+          python scripts/crash.py crash
+      - name: Download the sources
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: D:/pack/source
+          run-id: ${{ steps.settings.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Download the build folder
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: checkpoint-1
+          path: D:/pack/checkpoint
+          run-id: ${{ steps.settings.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Unpack
+        run: python scripts/ci.py restore
+      - name: Link with a map
+        run: python scripts/crash.py link
+      - name: Crash it again
+        run: python scripts/crash.py crash
