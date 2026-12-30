@@ -626,7 +626,8 @@ def main():
     pyautogui.write('bus', interval=.1)
     shot('32-open-tab-found', 2)
     key('esc')
-    # A second room with two pages, and back.
+    # A second room with two pages, and back. The line folds first.
+    time.sleep(1)
     ring('right')
     shot('35-menu-with-rooms')
     # The items lie on a circle around the ring.
@@ -634,6 +635,7 @@ def main():
     shot('35a-rooms')
     key('esc')
     key('esc')
+    time.sleep(1)
     ring('right')
     time.sleep(1)
     for step in range(4):
@@ -674,6 +676,7 @@ def main():
     ring('right')
     shot('36-player', 1.5)
     key('esc')
+    time.sleep(1)
     ring('middle')
     time.sleep(1)
     ring('right')
@@ -1055,8 +1058,10 @@ def look_again():
     leave('With rooms')
     start()
     shot('64-after-restart', 8)
+    key('ctrl', 'shift', '1')
+    shot('64a-first-room', 3)
     key('ctrl', 'shift', '2')
-    shot('64a-second-room', 3)
+    shot('64b-second-room', 3)
     leave('After restart')
     print((FOLDER / 'browser.log').read_text(errors='replace')[-6000:], flush=True)
 

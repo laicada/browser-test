@@ -100,6 +100,11 @@ jobs:
           name: look
           path: D:/look
           retention-days: 30
+      - name: Look for crashes at the end
+        if: steps.build.outputs.state == 'finished'
+        continue-on-error: true
+        timeout-minutes: 6
+        run: python scripts/crash.py crash
       - name: Report a failed build
         if: steps.build.outputs.state == 'failed'
         run: throw 'The build failed. Its progress is saved, see README.md for how to continue.'

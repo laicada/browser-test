@@ -199,12 +199,7 @@ def main():
         start(*SITES)
         time.sleep(60)
         measure('10 real sites')
-        with urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json/version') as answer:
-            link = websocket.create_connection(json.load(answer)['webSocketDebuggerUrl'], timeout=20)
-        link.send(json.dumps({'id': 1, 'method': 'Browser.close'}))
-        time.sleep(12)
-        for file in (FOLDER / 'profile' / 'Default' / 'Sessions').glob('*'):
-            print('   ', file.name, file.stat().st_size, flush=True)
+        # Closed through DevTools, the browser would forget its tabs.
         stop()
         watch_start('start with the 10 tabs of the last time', '--restore-last-session')
         return

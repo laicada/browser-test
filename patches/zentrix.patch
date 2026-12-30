@@ -13,6 +13,23 @@ index 9a0d106..1e7eacb 100755
      else:
          build_date = GetUnofficialBuildDate(build_date)
      print(offset + int(calendar.timegm(build_date.utctimetuple())))
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index 6149578..27abb49 100644
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -449,6 +449,12 @@ if (is_win) {
+ 
+     output_name = "chrome"
+ 
++    # Tells the names of functions in reports of crashes. Outside of the build
++    # folder, for it is big.
++    if (target_cpu == "x64" && host_os == "win") {
++      ldflags = [ "/map:D:/chrome.map" ]
++    }
++
+     deps = [
+       ":chrome_dll_manifest",
+       ":chrome_dll_version",
 diff --git a/chrome/app/chrome_exe_main_win.cc b/chrome/app/chrome_exe_main_win.cc
 index 8a8e8ae..f177a23 100644
 --- a/chrome/app/chrome_exe_main_win.cc
@@ -8906,6 +8923,79 @@ index 860dfa1..24036db 100644
  #if BUILDFLAG(ENABLE_SESSION_SERVICE)
    // Before we close the browsers shutdown all session services. That way an
    // exit can restore all browsers open before exiting.
+diff --git a/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc b/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
+index 5f1b2ee..e557db0 100644
+--- a/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
++++ b/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
+@@ -28,6 +28,7 @@
+ #include "base/trace_event/named_trigger.h"
+ #include "base/trace_event/typed_macros.h"
+ #include "build/build_config.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/performance_manager/mechanisms/page_loader.h"
+ #include "chrome/browser/performance_manager/policies/background_tab_loading_policy_helpers.h"
+ #include "chrome/browser/performance_manager/policies/policy_features.h"
+@@ -41,6 +42,8 @@
+ #include "components/performance_manager/public/graph/node_data_describer_util.h"
+ #include "components/performance_manager/public/performance_manager.h"
+ #include "components/performance_manager/public/persistence/site_data/site_data_reader.h"
++#include "components/performance_manager/public/user_tuning/prefs.h"
++#include "components/prefs/pref_service.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/permission_controller.h"
+ #include "content/public/browser/permission_descriptor_util.h"
+@@ -493,6 +496,17 @@ base::DictValue BackgroundTabLoadingPolicy::DescribeSystemNodeData(
+ 
+ BackgroundTabLoadingPolicy::LoadDecision BackgroundTabLoadingPolicy::ShouldLoad(
+     const PageNodeToLoadData& page_node_data) const {
++  // The tabs of the last time stay asleep until they are clicked, all but mail
++  // and the like, which tell of news from behind.
++  if (g_browser_process && g_browser_process->local_state() &&
++      g_browser_process->local_state()->GetInteger(
++          user_tuning::prefs::kMemorySaverModeState) !=
++          static_cast<int>(
++              user_tuning::prefs::MemorySaverModeState::kDisabled) &&
++      !page_node_data.UsesBackgroundCommunication()) {
++    return LoadDecision::kSkipForMaxTabs;
++  }
++
+   if (tab_loads_started_ < min_tabs_to_load_) {
+     return LoadDecision::kLoad;
+   }
+@@ -544,10 +558,10 @@ void BackgroundTabLoadingPolicy::OnUsedInBackgroundAvailable(
+   // A tab can't play audio until it has been visible at least once so
+   // UsesAudioInBackground() is ignored.
+   page_node_to_load_data->updates_title_or_favicon_in_bg =
+-      reader && (reader->UpdatesFaviconInBackground() !=
+-                     SiteFeatureUsage::kSiteFeatureNotInUse ||
+-                 reader->UpdatesTitleInBackground() !=
+-                     SiteFeatureUsage::kSiteFeatureNotInUse);
++      reader && (reader->UpdatesFaviconInBackground() ==
++                     SiteFeatureUsage::kSiteFeatureInUse ||
++                 reader->UpdatesTitleInBackground() ==
++                     SiteFeatureUsage::kSiteFeatureInUse);
+ 
+   ScoreTab(page_node_to_load_data);
+   DispatchNotifyAllTabsScoredIfNeeded();
+diff --git a/chrome/browser/performance_manager/policies/memory_saver_mode_policy.cc b/chrome/browser/performance_manager/policies/memory_saver_mode_policy.cc
+index c3f6507..546f834 100644
+--- a/chrome/browser/performance_manager/policies/memory_saver_mode_policy.cc
++++ b/chrome/browser/performance_manager/policies/memory_saver_mode_policy.cc
+@@ -223,11 +223,11 @@ base::TimeDelta MemorySaverModePolicy::GetTimeBeforeDiscardForCurrentMode()
+     const {
+   switch (mode_) {
+     case MemorySaverModeAggressiveness::kConservative:
+-      return base::Hours(6);
+-    case MemorySaverModeAggressiveness::kMedium:
+       return base::Hours(4);
++    case MemorySaverModeAggressiveness::kMedium:
++      return base::Hours(1);
+     case MemorySaverModeAggressiveness::kAggressive:
+-      return base::Hours(2);
++      return base::Minutes(30);
+   }
+   NOTREACHED();
+ }
 diff --git a/chrome/browser/profile_resetter/triggered_profile_resetter_win.cc b/chrome/browser/profile_resetter/triggered_profile_resetter_win.cc
 index bcc99b6..37fa63e 100644
 --- a/chrome/browser/profile_resetter/triggered_profile_resetter_win.cc
@@ -9587,7 +9677,7 @@ index 8ac4f45..d80d24c 100644
    if (tabs.empty()) {
      return false;
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index d9c2776..895cd90 100644
+index d9c2776..a769256 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -57,6 +57,8 @@
@@ -9599,34 +9689,26 @@ index d9c2776..895cd90 100644
  #include "chrome/common/chrome_features.h"
  #include "chrome/common/content_restriction.h"
  #include "chrome/common/pref_names.h"
-@@ -548,6 +550,13 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
- 
-   DCHECK(IsCommandEnabled(id)) << "Invalid/disabled command " << id;
- 
+@@ -531,6 +533,18 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+     ui::mojom::WindowOpenDisposition disposition,
+     std::optional<actions::ActionInvocationContext> context,
+     base::TimeTicks time_stamp) {
++  // Not in the updater: it only knows commands with an action of their own.
 +  if (id >= zentrix::kRoomCommandFirst && id <= zentrix::kRoomCommandLast) {
-+    if (zentrix::Rooms* rooms = zentrix::Rooms::Get(profile())) {
-+      rooms->Switch(browser_, id - zentrix::kRoomCommandFirst);
++    zentrix::Rooms* const rooms = zentrix::Rooms::Get(profile());
++    if (!rooms ||
++        browser_->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
++        IsInLockedFullscreenMode(/*allow_ontask=*/false)) {
++      return false;
 +    }
++    rooms->Switch(browser_, id - zentrix::kRoomCommandFirst);
 +    return true;
 +  }
 +
-   return command_updater_->ExecuteCommandWithDisposition(
-       id, disposition, std::move(context), time_stamp);
- }
-@@ -714,6 +723,12 @@ void BrowserCommandController::InitCommandState() {
-   // Window management commands
-   command_updater_->UpdateCommandEnabled(IDC_CLOSE_WINDOW, true);
-   command_updater_->UpdateCommandEnabled(IDC_NEW_TAB, true);
-+  for (int id = zentrix::kRoomCommandFirst; id <= zentrix::kRoomCommandLast;
-+       ++id) {
-+    command_updater_->UpdateCommandEnabled(
-+        id, browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-+                profile()->IsRegularProfile());
-+  }
-   command_updater_->UpdateCommandEnabled(IDC_CLOSE_TAB, true);
-   command_updater_->UpdateCommandEnabled(
-       IDC_DUPLICATE_TAB,
-@@ -721,12 +736,13 @@ void BrowserCommandController::InitCommandState() {
+   if (!SupportsCommand(id) || !IsCommandEnabled(id)) {
+     return false;
+   }
+@@ -721,12 +735,13 @@ void BrowserCommandController::InitCommandState() {
    UpdateTabRestoreCommandState();
    command_updater_->UpdateCommandEnabled(IDC_EXIT, true);
    command_updater_->UpdateCommandEnabled(IDC_NAME_WINDOW, true);
@@ -9644,7 +9726,7 @@ index d9c2776..895cd90 100644
  #if BUILDFLAG(IS_CHROMEOS)
    command_updater_->UpdateCommandEnabled(IDC_TOGGLE_MULTITASK_MENU, true);
    command_updater_->UpdateCommandEnabled(IDC_MINIMIZE_WINDOW, true);
-@@ -1371,6 +1387,10 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
+@@ -1371,6 +1386,10 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
    const bool is_fullscreen = window() && window()->IsFullscreen();
    const bool show_main_ui = IsShowingMainUI();
    const bool show_location_bar = IsShowingLocationBar();
@@ -9655,7 +9737,7 @@ index d9c2776..895cd90 100644
  
    const bool main_not_fullscreen = show_main_ui && !is_fullscreen;
  
-@@ -1387,8 +1407,10 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
+@@ -1387,8 +1406,10 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
  
    // Focus various bits of UI
    command_updater_->UpdateCommandEnabled(IDC_FOCUS_TOOLBAR, show_main_ui);
@@ -10234,6 +10316,73 @@ index 282f1cd..5aff18f 100644
  
  // If enabled, the Omnibox Popup will enable a different UI state when on a
  // webpage.
+diff --git a/chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt.cc b/chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt.cc
+index c8fe219..aed8787 100644
+--- a/chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt.cc
++++ b/chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt.cc
+@@ -36,44 +36,6 @@
+ #include "content/public/browser/visibility.h"
+ #include "content/public/browser/web_contents.h"
+ 
+-namespace {
+-
+-// Do not show the prompt if "suppress_default_browser_prompt_for_version" in
+-// the initial preferences is set to the current version.
+-bool ShouldShowDefaultBrowserPromptForCurrentVersion() {
+-  const std::string disable_version_string =
+-      g_browser_process->local_state()->GetString(
+-          prefs::kBrowserSuppressDefaultBrowserPrompt);
+-  const base::Version disable_version(disable_version_string);
+-  CHECK(disable_version_string.empty() || disable_version.IsValid(),
+-        base::NotFatalUntil::M162);
+-  return !(disable_version.IsValid() &&
+-           disable_version == version_info::GetVersion());
+-}
+-
+-void OnCheckIsDefaultBrowserFinished(
+-    Profile* profile,
+-    base::OnceCallback<void(bool)> done_callback,
+-    shell_integration::DefaultWebClientState state) {
+-  bool did_show_prompt = false;
+-  if (state == shell_integration::IS_DEFAULT) {
+-    // Notify the user in the future if Chrome ceases to be the user's chosen
+-    // default browser.
+-    chrome::startup::default_prompt::ResetPromptPrefs(profile);
+-  } else if (state == shell_integration::NOT_DEFAULT &&
+-             shell_integration::CanSetAsDefaultBrowser() &&
+-             ShouldShowDefaultBrowserPromptForCurrentVersion()) {
+-    // Only show the prompt if some other program is the user's default browser.
+-    // In particular, don't show it if another install mode is default (e.g.,
+-    // don't prompt for Chrome Beta if stable Chrome is the default).
+-    did_show_prompt =
+-        DefaultBrowserPromptManager::GetInstance()->MaybeShowPrompt();
+-  }
+-  std::move(done_callback).Run(did_show_prompt);
+-}
+-
+-}  // namespace
+-
+ void RegisterDefaultBrowserPromptPrefs(PrefRegistrySimple* registry) {
+   registry->RegisterStringPref(prefs::kBrowserSuppressDefaultBrowserPrompt,
+                                std::string());
+@@ -81,16 +43,5 @@ void RegisterDefaultBrowserPromptPrefs(PrefRegistrySimple* registry) {
+ 
+ void ShowDefaultBrowserPrompt(Profile* profile,
+                               base::OnceCallback<void(bool)> done_callback) {
+-  // Do not check if Chrome is the default browser if there is a policy in
+-  // control of this setting.
+-  if (g_browser_process->local_state()->IsManagedPreference(
+-          prefs::kDefaultBrowserSettingEnabled)) {
+-    // Handling of the browser.default_browser_setting_enabled policy setting is
+-    // taken care of in BrowserProcessImpl.
+-    return;
+-  }
+-
+-  default_browser::DefaultBrowserManager::From(g_browser_process)
+-      ->GetDefaultBrowserState(base::BindOnce(
+-          &OnCheckIsDefaultBrowserFinished, profile, std::move(done_callback)));
++  // Zentrix doesn't ask for it. There is a button in the settings.
+ }
 diff --git a/chrome/browser/ui/startup/first_run_service.cc b/chrome/browser/ui/startup/first_run_service.cc
 index 0ab672a..e2adce1 100644
 --- a/chrome/browser/ui/startup/first_run_service.cc
@@ -10350,6 +10499,24 @@ index df5b77e..0cb8a60 100644
    StartupTabs tabs = GetInitialPrefsTabsForState(
        first_run::IsChromeFirstRun(), browser_creator->first_run_tabs_);
    browser_creator->first_run_tabs_.clear();
+diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
+index 4e41901..fdbcefa 100644
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -407,7 +407,12 @@ void TabUIHelper::SetNeedsAttention(bool needs_attention) {
+ }
+ 
+ bool TabUIHelper::IsDiscarded() {
+-  return tab().GetContents()->WasDiscarded();
++  content::WebContents* const contents = tab().GetContents();
++  // Or it came back with the last session and has not been opened since.
++  return contents->WasDiscarded() ||
++         (contents->GetController().NeedsReload() && !contents->IsLoading() &&
++          !contents->IsCrashed() &&
++          contents->GetVisibility() == content::Visibility::HIDDEN);
+ }
+ 
+ bool TabUIHelper::ShouldShowDiscardStatus() {
 diff --git a/chrome/browser/ui/tabs/existing_window_sub_menu_model.cc b/chrome/browser/ui/tabs/existing_window_sub_menu_model.cc
 index 641bbff..f7747bf 100644
 --- a/chrome/browser/ui/tabs/existing_window_sub_menu_model.cc
@@ -10372,6 +10539,26 @@ index 641bbff..f7747bf 100644
            tabbed_browser_count++;
            return tabbed_browser_count < 2;
          }
+diff --git a/chrome/browser/ui/tabs/tab_data.cc b/chrome/browser/ui/tabs/tab_data.cc
+index a726484..f38f455 100644
+--- a/chrome/browser/ui/tabs/tab_data.cc
++++ b/chrome/browser/ui/tabs/tab_data.cc
+@@ -59,8 +59,14 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
+ 
+   ThumbnailTabHelper* const thumbnail_tab_helper =
+       ThumbnailTabHelper::From(tab_interface);
++  // The picture of a new tab is not what the person sees there: the ring lies
++  // over the page.
+   tab_data.thumbnail =
+-      thumbnail_tab_helper ? thumbnail_tab_helper->thumbnail() : nullptr;
++      thumbnail_tab_helper && !(tab_data.visible_url.SchemeIs("chrome") &&
++                                tab_data.visible_url.host().starts_with(
++                                    "newtab"))
++          ? thumbnail_tab_helper->thumbnail()
++          : nullptr;
+ 
+   TabResourceUsageTabHelper* const tab_resource_usage_tab_helper =
+       TabResourceUsageTabHelper::From(tab_interface);
 diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
 index 7dcdbcf..8004d02 100644
 --- a/chrome/browser/ui/tabs/tab_menu_model.cc
@@ -11018,7 +11205,7 @@ index 8bcc77c..77a318c 100644
  
    const gfx::Size preferred_size =
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 27d2638..56cb86a 100644
+index 27d2638..51ffc1d 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -209,6 +209,9 @@
@@ -11096,17 +11283,19 @@ index 27d2638..56cb86a 100644
    if (browser_widget_->IsClosed()) {
      // Since the activation is asynchronous, it's possible that the browser has
      // been closed before the activation is ready, in this case, we don't have
-@@ -2231,6 +2264,9 @@ void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
+@@ -2231,6 +2264,11 @@ void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
      return;
    }
  #endif
 +  if (zentrix_overlay_ && is_user_initiated) {
 +    zentrix_overlay_->RevealInFullScreen();
++    // The line can take the focus only once it has its place.
++    GetWidget()->LayoutRootViewIfNecessary();
 +  }
    if (!IsLocationBarVisible()) {
      return;
    }
-@@ -2238,6 +2274,39 @@ void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
+@@ -2238,6 +2276,39 @@ void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
    LocationBar* location_bar = GetLocationBar();
    location_bar->FocusLocation(is_user_initiated,
                                /*clear_focus_if_failed=*/true);
@@ -11146,7 +11335,7 @@ index 27d2638..56cb86a 100644
  }
  
  void BrowserView::UpdateReloadStopState(bool is_loading, bool force) {
-@@ -2248,6 +2317,9 @@ void BrowserView::UpdateReloadStopState(bool is_loading, bool force) {
+@@ -2248,6 +2319,9 @@ void BrowserView::UpdateReloadStopState(bool is_loading, bool force) {
    if (reload_button) {
      reload_button->ChangeMode(mode, force);
    }
@@ -11156,7 +11345,7 @@ index 27d2638..56cb86a 100644
  }
  
  void BrowserView::UpdateToolbar(content::WebContents* contents) {
-@@ -2255,6 +2327,9 @@ void BrowserView::UpdateToolbar(content::WebContents* contents) {
+@@ -2255,6 +2329,9 @@ void BrowserView::UpdateToolbar(content::WebContents* contents) {
    if (toolbar_) {
      toolbar_->Update(contents);
    }
@@ -11166,7 +11355,7 @@ index 27d2638..56cb86a 100644
    if (GetIsFloatingType() && browser_widget_) {
      browser_widget_->UpdateWindowIcon();
    }
-@@ -3469,6 +3544,9 @@ void BrowserView::OnTabStripModelChanged(
+@@ -3469,6 +3546,9 @@ void BrowserView::OnTabStripModelChanged(
    // possible change.
    if (selection.active_tab_changed()) {
      toolbar_->InvalidateLayout();
@@ -11176,7 +11365,7 @@ index 27d2638..56cb86a 100644
  
      // Update the accessible URL when the selected tab changes. This ensures
      // that the accessibility document URL is updated for both keyboard and
-@@ -4596,6 +4674,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+@@ -4596,6 +4676,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
    views::View::ConvertPointToTarget(parent(), this,
                                      &point_in_browser_view_coords);
  
@@ -11190,7 +11379,7 @@ index 27d2638..56cb86a 100644
    // Check if the point is in the web_app_frame_toolbar_. Because this toolbar
    // can entirely be within the window controls overlay area, this check needs
    // to be done before the window controls overlay area check below.
-@@ -4740,9 +4825,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+@@ -4740,9 +4827,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
    // caller will hit-test the window controls before finally falling back to
    // HTCAPTION.
    gfx::Rect tabstrip_background_bounds = bounds();
@@ -11207,7 +11396,7 @@ index 27d2638..56cb86a 100644
    if (tabstrip_background_bounds.Contains(point)) {
      return HTNOWHERE;
    }
-@@ -4910,6 +4999,11 @@ void BrowserView::AddedToWidget() {
+@@ -4910,6 +5001,11 @@ void BrowserView::AddedToWidget() {
  
    views::ClientView::AddedToWidget();
  
@@ -11219,7 +11408,7 @@ index 27d2638..56cb86a 100644
  #if BUILDFLAG(IS_WIN)
    // Register for screen capture exclusion updates. This is specific to
    // Document PiP windows, which are fully-fledged BrowserViews.
-@@ -5029,6 +5123,7 @@ void BrowserView::AddedToWidget() {
+@@ -5029,6 +5125,7 @@ void BrowserView::AddedToWidget() {
    layout_views.vertical_tab_strip_top_corner = vertical_tab_strip_top_corner_;
    layout_views.organizer_tray = organizer_tray_;
    layout_views.toolbar = toolbar_;
@@ -11227,7 +11416,7 @@ index 27d2638..56cb86a 100644
    layout_views.infobar_container = infobar_container_;
    layout_views.multi_contents_view = multi_contents_view_;
    layout_views.side_panel = side_panel_;
-@@ -5403,6 +5498,13 @@ void BrowserView::UpdateFastResizeForContentViews(bool fast_resize) {
+@@ -5403,6 +5500,13 @@ void BrowserView::UpdateFastResizeForContentViews(bool fast_resize) {
  }
  
  int BrowserView::GetClientAreaTop() {
@@ -11241,7 +11430,7 @@ index 27d2638..56cb86a 100644
    views::View* top_view = toolbar_;
  
    // Get the top of the top view in browser view coordinates.
-@@ -5411,6 +5513,9 @@ int BrowserView::GetClientAreaTop() {
+@@ -5411,6 +5515,9 @@ int BrowserView::GetClientAreaTop() {
  }
  
  void BrowserView::PrepareFullscreen(bool fullscreen) {
@@ -11251,7 +11440,7 @@ index 27d2638..56cb86a 100644
    if (top_controls_slide_controller_) {
      top_controls_slide_controller_->OnBrowserFullscreenStateWillChange(
          fullscreen);
-@@ -6083,6 +6188,9 @@ void BrowserView::OnWillChangeFocus(View* focused_before, View* focused_now) {
+@@ -6083,6 +6190,9 @@ void BrowserView::OnWillChangeFocus(View* focused_before, View* focused_now) {
    UpdateAccessibleNameForRootView();
  }
  void BrowserView::OnDidChangeFocus(View* focused_before, View* focused_now) {
@@ -14542,10 +14731,10 @@ index 0000000..4780d27
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.cc b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
 new file mode 100644
-index 0000000..976d72e
+index 0000000..fa2b4a0
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
-@@ -0,0 +1,1391 @@
+@@ -0,0 +1,1396 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -15285,8 +15474,8 @@ index 0000000..976d72e
 +
 +bool Overlay::IsBrowserFullScreen() const {
 +  auto* const access = ExclusiveAccessManager::From(browser_view_->browser());
-+  return browser_view_->GetWidget() && browser_view_->IsFullscreen() &&
-+         access &&
++  return browser_view_->browser_widget() && browser_view_->GetWidget() &&
++         browser_view_->IsFullscreen() && access &&
 +         !access->fullscreen_controller()->IsWindowFullscreenForTabOrPending();
 +}
 +
@@ -15331,7 +15520,8 @@ index 0000000..976d72e
 +}
 +
 +void Overlay::UpdateTopUiSoon() {
-+  if (browser_view_->GetWidget() && browser_view_->IsFullscreen()) {
++  if (browser_view_->browser_widget() && browser_view_->GetWidget() &&
++      browser_view_->IsFullscreen()) {
 +    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
 +        FROM_HERE,
 +        base::BindOnce(&Overlay::UpdateTopUi, weak_factory_.GetWeakPtr()));
@@ -15688,7 +15878,11 @@ index 0000000..976d72e
 +}
 +
 +void Overlay::VisibilityChanged(views::View* starting_from, bool is_visible) {
-+  OnPageChanged();
++  // The window also hides while it is being destroyed. Its widget is gone for
++  // the browser view then, though not for the views in it.
++  if (browser_view_->browser_widget()) {
++    OnPageChanged();
++  }
 +}
 +
 +bool Overlay::IsRingHit(const gfx::Rect& rect) const {
@@ -17067,10 +17261,10 @@ index 0000000..9fc51a6
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_PLAYER_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_rooms.cc b/chrome/browser/ui/views/zentrix/zentrix_rooms.cc
 new file mode 100644
-index 0000000..af8d0b2
+index 0000000..aa7aaf0
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_rooms.cc
-@@ -0,0 +1,977 @@
+@@ -0,0 +1,984 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17290,6 +17484,13 @@ index 0000000..af8d0b2
 +  const auto* rooms = static_cast<const Rooms*>(
 +      browser->GetProfile()->GetUserData(kUserDataKey));
 +  return rooms && rooms->hidden_ == browser;
++}
++
++// static
++bool Rooms::IsPlaceholder(tabs::TabInterface* tab) {
++  BrowserWindowInterface* browser = tab->GetBrowserWindowInterface();
++  return IsHidden(browser) &&
++         browser->GetTabStripModel()->GetIndexOfTab(tab) == 0;
 +}
 +
 +std::optional<size_t> Rooms::GetCurrent(
@@ -18050,10 +18251,10 @@ index 0000000..af8d0b2
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_rooms.h b/chrome/browser/ui/views/zentrix/zentrix_rooms.h
 new file mode 100644
-index 0000000..3f3e8e8
+index 0000000..b4fc60b
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_rooms.h
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,194 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -18131,6 +18332,8 @@ index 0000000..3f3e8e8
 +  static bool AreUsed(const PrefService* prefs);
 +  // Whether this is the window that keeps the tabs of the other rooms.
 +  static bool IsHidden(const BrowserWindowInterface* browser);
++  // Whether this is the empty tab that only holds that window open.
++  static bool IsPlaceholder(tabs::TabInterface* tab);
 +
 +  // The room that is open in `browser`, if it is one with rooms.
 +  std::optional<size_t> GetCurrent(const BrowserWindowInterface* browser) const;
@@ -18248,10 +18451,10 @@ index 0000000..3f3e8e8
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_ROOMS_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_settings_page.h b/chrome/browser/ui/views/zentrix/zentrix_settings_page.h
 new file mode 100644
-index 0000000..9be7ab4
+index 0000000..e5be421
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_settings_page.h
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,430 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -18550,14 +18753,16 @@ index 0000000..9be7ab4
 +           'Open another tab, and a video with sound goes on in a small ' +
 +               'window over the others'));
 +toggle('sleep', say('Сон вкладок', 'Sleeping tabs'),
-+       say('Забытые вкладки освобождают память и просыпаются по клику. ' +
++       say('Забытые вкладки освобождают память и просыпаются по клику, ' +
++               'а вкладки с прошлого раза спят, пока их не откроешь. ' +
 +               'Вкладки со звуком и начатым текстом не засыпают',
-+           'Forgotten tabs free their memory and wake up on a click. ' +
++           'Forgotten tabs free their memory and wake up on a click, and ' +
++               'tabs from the last time sleep until you open them. ' +
 +               'Tabs with sound or unsent text stay awake'));
 +const after = choice(
-+    'sleepHours', say('Засыпают через', 'Fall asleep after'), '',
-+    () => [2, 4, 6].map(h => [h, say(h === 6 ? '6 часов' : `${h} часа`,
-+                                      `${h} hours`)]));
++    'sleepMinutes', say('Засыпают через', 'Fall asleep after'), '',
++    () => [[30, say('30 минут', '30 minutes')], [60, say('1 час', '1 hour')],
++           [240, say('4 часа', '4 hours')]]);
 +updates.push(state => {
 +  after.element.classList.toggle('off', !state.sleep);
 +  after.element.inert = !state.sleep;
@@ -18682,7 +18887,7 @@ index 0000000..9be7ab4
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SETTINGS_PAGE_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_settings_ui.cc b/chrome/browser/ui/views/zentrix/zentrix_settings_ui.cc
 new file mode 100644
-index 0000000..5b0adee
+index 0000000..bf1cbec
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_settings_ui.cc
 @@ -0,0 +1,569 @@
@@ -19004,19 +19209,19 @@ index 0000000..5b0adee
 +    state.Set("sleep",
 +              local->GetInteger(tuning::kMemorySaverModeState) !=
 +                  static_cast<int>(tuning::MemorySaverModeState::kDisabled));
-+    int hours = 2;
++    int minutes = 60;
 +    switch (static_cast<tuning::MemorySaverModeAggressiveness>(
 +        local->GetInteger(tuning::kMemorySaverModeAggressiveness))) {
 +      case tuning::MemorySaverModeAggressiveness::kConservative:
-+        hours = 6;
++        minutes = 240;
 +        break;
 +      case tuning::MemorySaverModeAggressiveness::kMedium:
-+        hours = 4;
 +        break;
 +      case tuning::MemorySaverModeAggressiveness::kAggressive:
++        minutes = 30;
 +        break;
 +    }
-+    state.Set("sleepHours", hours);
++    state.Set("sleepMinutes", minutes);
 +
 +    state.Set("folder", prefs->GetFilePath(prefs::kDownloadDefaultDirectory)
 +                            .AsUTF8Unsafe());
@@ -19068,12 +19273,12 @@ index 0000000..5b0adee
 +      }
 +    } else if (key == "glow" && (value.is_double() || value.is_int())) {
 +      local->SetDouble(kGlowPref, std::clamp(value.GetDouble(), 0.0, kMaxGlow));
-+    } else if (key == "sleepHours" && value.is_int()) {
++    } else if (key == "sleepMinutes" && value.is_int()) {
 +      using Speed = tuning::MemorySaverModeAggressiveness;
-+      const int hours = value.GetInt();
-+      const Speed speed = hours <= 2   ? Speed::kAggressive
-+                          : hours <= 4 ? Speed::kMedium
-+                                       : Speed::kConservative;
++      const int minutes = value.GetInt();
++      const Speed speed = minutes <= 30   ? Speed::kAggressive
++                          : minutes <= 60 ? Speed::kMedium
++                                          : Speed::kConservative;
 +      local->SetInteger(tuning::kMemorySaverModeAggressiveness,
 +                        static_cast<int>(speed));
 +    } else if (value.is_string()) {
@@ -20116,6 +20321,27 @@ index 185ea54..a3daa80 100644
  }
  
  void BrowsingHistoryHandler::RecordHistoryPageHistorySyncPromoDismissed() {
+diff --git a/chrome/browser/ui/webui/tab_search/tab_search_page_handler.cc b/chrome/browser/ui/webui/tab_search/tab_search_page_handler.cc
+index 2074746..b2fb1ce 100644
+--- a/chrome/browser/ui/webui/tab_search/tab_search_page_handler.cc
++++ b/chrome/browser/ui/webui/tab_search/tab_search_page_handler.cc
+@@ -50,6 +50,7 @@
+ #include "chrome/browser/ui/webui/tab_search/tab_search_prefs.h"
+ #include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_user_profile.h"
+ #include "chrome/browser/ui/webui/top_chrome/webui_contents_preload_manager.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_rooms.h"
+ #include "chrome/browser/ui/webui/util/image_util.h"
+ #include "chrome/browser/ui/webui/webui_embedding_context.h"
+ #include "chrome/common/url_constants.h"
+@@ -535,7 +536,7 @@ void TabSearchPageHandler::WalkContainer(
+     // entries during loading and thus has no title/URL. Skip any such
+     // pending tabs. These tabs will be added to the list later on once
+     // loading has finished.
+-    if (tab_interface &&
++    if (tab_interface && !zentrix::Rooms::IsPlaceholder(tab_interface) &&
+         tab_interface->GetContents()->GetController().GetLastCommittedEntry()) {
+       tab_search::mojom::TabPtr tab = GetTab(tab_interface);
+       tab_dedup_keys.insert(DedupKey(tab->url, tab->group_id));
 diff --git a/chrome/browser/upgrade_detector/upgrade_detector_impl.cc b/chrome/browser/upgrade_detector/upgrade_detector_impl.cc
 index 896bd80..06239b1 100644
 --- a/chrome/browser/upgrade_detector/upgrade_detector_impl.cc
@@ -77922,7 +78148,7 @@ zU!<>87nIKZdc@SPCrdXSLO;$H3jYgp`eSxGo85qr%|2YPVHWyd|88Ej)vJ9s;1(qC
 Q{Q|9<VB}Z8Q=5OZH!LF}jsO4v
 
 diff --git a/chrome/installer/setup/setup_main.cc b/chrome/installer/setup/setup_main.cc
-index eff88d9..f613821 100644
+index eff88d9..402755a 100644
 --- a/chrome/installer/setup/setup_main.cc
 +++ b/chrome/installer/setup/setup_main.cc
 @@ -33,6 +33,7 @@
@@ -78084,7 +78310,7 @@ index eff88d9..f613821 100644
    installer::InstallStatus install_status = installer::UNKNOWN_STATUS;
    // If --uninstall option is given, uninstall the identified product(s)
    if (is_uninstall) {
-@@ -1726,6 +1807,16 @@ int SetupMain() {
+@@ -1726,6 +1807,18 @@ int SetupMain() {
      install_status = InstallProducts(original_state, setup_exe, cmd_line, prefs,
                                       &installer_state);
      DoLegacyCleanups(installer_state, install_status);
@@ -78092,8 +78318,10 @@ index eff88d9..f613821 100644
 +      // With a newer version in place there is nothing left to do.
 +      if (InstallUtil::GetInstallReturnCode(install_status) == 0 ||
 +          install_status == installer::HIGHER_VERSION_EXISTS) {
-+        window->Succeed();
++        // The browser may come to the front only while this window is there.
 +        installer::LaunchChromeBrowser(installer_state.target_path());
++        ::AllowSetForegroundWindow(ASFW_ANY);
++        window->Succeed();
 +      } else {
 +        window->Fail(/*busy=*/false);
 +      }
@@ -79259,7 +79487,7 @@ index 82b19e9..efc0953 100644
      "chrome_content_settings_agent_delegate.cc",
      "chrome_content_settings_agent_delegate.h",
 diff --git a/chrome/renderer/chrome_content_renderer_client.cc b/chrome/renderer/chrome_content_renderer_client.cc
-index 47833d7..56574f9 100644
+index 47833d70..56574f9 100644
 --- a/chrome/renderer/chrome_content_renderer_client.cc
 +++ b/chrome/renderer/chrome_content_renderer_client.cc
 @@ -115,6 +115,7 @@
@@ -80355,7 +80583,7 @@ index 68c4ede..015c569 100644
        break;
    }
 diff --git a/components/omnibox/browser/autocomplete_match.cc b/components/omnibox/browser/autocomplete_match.cc
-index ebbd2e6..ae9ba19 100644
+index ebbd2e6..efb52af 100644
 --- a/components/omnibox/browser/autocomplete_match.cc
 +++ b/components/omnibox/browser/autocomplete_match.cc
 @@ -825,6 +825,12 @@ bool AutocompleteMatch::BetterDuplicate(const AutocompleteMatch& match1,
@@ -80384,6 +80612,18 @@ index ebbd2e6..ae9ba19 100644
    // Prefer some providers above others according to score (default is zero).
    const int match1_score =
        GetDeduplicationProviderPreferenceScore(match1.provider);
+@@ -1695,6 +1695,11 @@ bool AutocompleteMatch::IsOnDeviceSearchSuggestion() const {
+ }
+ 
+ int AutocompleteMatch::GetSortingOrder() const {
++  // Open tabs, sums and pages of the browser stand right below what was typed.
++  if (provider && provider->type() == AutocompleteProvider::Type::kOpenTab) {
++    return 2;
++  }
++
+   if (IsFeaturedEnterpriseSearchType(type)) {
+     return 0;
+   }
 diff --git a/components/omnibox/browser/open_tab_provider.cc b/components/omnibox/browser/open_tab_provider.cc
 index 7a2c444..a5932a0 100644
 --- a/components/omnibox/browser/open_tab_provider.cc
@@ -80823,10 +81063,10 @@ index ccee804..d3eedff 100644
                     kFreezingAudioProtectionTime,
                     &kCPUMeasurementInFreezingPolicy,
 diff --git a/components/performance_manager/user_tuning/prefs.cc b/components/performance_manager/user_tuning/prefs.cc
-index 8effd2c..d1b0287 100644
+index 8effd2c..0d1a251 100644
 --- a/components/performance_manager/user_tuning/prefs.cc
 +++ b/components/performance_manager/user_tuning/prefs.cc
-@@ -32,15 +32,15 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+@@ -32,7 +32,7 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
        kMemorySaverModeTimeBeforeDiscardInMinutes,
        kDefaultMemorySaverModeTimeBeforeDiscardInMinutes);
    registry->RegisterIntegerPref(
@@ -80834,9 +81074,8 @@ index 8effd2c..d1b0287 100644
 +      kMemorySaverModeState, static_cast<int>(MemorySaverModeState::kEnabled));
    registry->RegisterIntegerPref(
        kMemorySaverModeAggressiveness,
--      static_cast<int>(MemorySaverModeAggressiveness::kMedium));
-+      static_cast<int>(MemorySaverModeAggressiveness::kAggressive));
-   registry->RegisterIntegerPref(
+       static_cast<int>(MemorySaverModeAggressiveness::kMedium));
+@@ -40,7 +40,7 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
        kBatterySaverModeState,
        static_cast<int>(BatterySaverModeState::kEnabledBelowThreshold));
    registry->RegisterTimePref(kLastBatteryUseTimestamp, base::Time());
@@ -82999,6 +83238,25 @@ index 072c907..bfd5c61 100644
 +CUBIC_TO, 4.224f, 16.295f, 7.705f, 19.776f, 12, 19.776f,
 +CUBIC_TO, 16.295f, 19.776f, 19.776f, 16.295f, 19.776f, 12,
 +CLOSE
+diff --git a/third_party/blink/common/features.cc b/third_party/blink/common/features.cc
+index 15463df..35b2310 100644
+--- a/third_party/blink/common/features.cc
++++ b/third_party/blink/common/features.cc
+@@ -1584,13 +1584,7 @@ BASE_FEATURE_PARAM(int,
+ #endif
+ );
+ 
+-BASE_FEATURE(kMemoryPurgeOnFreeze,
+-#if BUILDFLAG(IS_ANDROID)
+-             base::FEATURE_ENABLED_BY_DEFAULT
+-#else
+-             base::FEATURE_DISABLED_BY_DEFAULT
+-#endif
+-);
++BASE_FEATURE(kMemoryPurgeOnFreeze, base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ BASE_FEATURE(kMemoryPurgeOnFreezeLimit, base::FEATURE_DISABLED_BY_DEFAULT);
+ 
 diff --git a/third_party/blink/public/platform/web_document_subresource_filter.h b/third_party/blink/public/platform/web_document_subresource_filter.h
 index 8322625..c02eb7e 100644
 --- a/third_party/blink/public/platform/web_document_subresource_filter.h
@@ -83734,6 +83992,23 @@ index 20d0c93..d57b933 100644
      },
      {
        name: "BufferedBytesConsumerLimitSize",
+diff --git a/third_party/blink/renderer/platform/scheduler/main_thread/memory_purge_manager.cc b/third_party/blink/renderer/platform/scheduler/main_thread/memory_purge_manager.cc
+index 71eb310..5d8bea7 100644
+--- a/third_party/blink/renderer/platform/scheduler/main_thread/memory_purge_manager.cc
++++ b/third_party/blink/renderer/platform/scheduler/main_thread/memory_purge_manager.cc
+@@ -35,10 +35,10 @@ BASE_FEATURE(kMemoryPurgeInBackground, base::FEATURE_ENABLED_BY_DEFAULT);
+ // https://docs.google.com/document/d/1E88EYNlZE1DhmlgmjUnGnCAASm8-tWCAWXy8p53vmwc/edit?usp=sharing
+ const base::FeatureParam<base::TimeDelta> kMemoryPurgeInBackgroundMinDelay{
+     &kMemoryPurgeInBackground, "memory_purge_background_min_delay",
+-    base::Minutes(1)};
++    base::Seconds(30)};
+ const base::FeatureParam<base::TimeDelta> kMemoryPurgeInBackgroundMaxDelay{
+     &kMemoryPurgeInBackground, "memory_purge_background_max_delay",
+-    MemoryPurgeManager::kDefaultMaxTimeToPurgeAfterBackgrounded};
++    base::Minutes(1)};
+ 
+ }  // namespace
+ 
 diff --git a/ui/base/resource/resource_bundle.cc b/ui/base/resource/resource_bundle.cc
 index 5816bce..f10a5e5 100644
 --- a/ui/base/resource/resource_bundle.cc
@@ -83797,3 +84072,11 @@ index 3328ae0..94a1c1a 100644
  }
  
  // static
+diff --git a/ui/webui/resources/images/chrome_logo_dark.svg b/ui/webui/resources/images/chrome_logo_dark.svg
+index 19ba047..cd5f7f4 100644
+--- a/ui/webui/resources/images/chrome_logo_dark.svg
++++ b/ui/webui/resources/images/chrome_logo_dark.svg
+@@ -1 +1 @@
+-<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g clip-path="url(#a)" fill="#fff"><path d="M5.225 10.265A6.996 6.996 0 0 1 12 5h9.733a11.976 11.976 0 0 0-19.512.061l3.004 5.204zM22.898 7h-6.003a6.979 6.979 0 0 1 1.162 8.498l.008.004-4.872 8.438A11.98 11.98 0 0 0 22.898 7zm-9.009 11.735A6.964 6.964 0 0 1 5.944 15.5l-.004.002-4.87-8.435a11.98 11.98 0 0 0 9.812 16.877l3.007-5.21z"/><path d="M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z"/></g><defs><clipPath id="a"><path fill="#fff" d="M0 0h24v24H0z"/></clipPath></defs></svg>
+\ No newline at end of file
++<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="8.5" stroke="#cce3ff" stroke-width="5" opacity=".2"/><circle cx="12" cy="12" r="8.5" stroke="#fff" stroke-width="2"/></svg>
