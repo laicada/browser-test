@@ -87,6 +87,16 @@ def crash():
                               ('tab', ('ctrl', 'w'), ['https://example.com'])]:
         for dump in close_once(name, keys, pages)[:1]:
             explain(dump, names)
+    # The player, a film and rooms: what the short look goes through.
+    for path in Path('D:/').glob('look-again*'):
+        shutil.rmtree(path, ignore_errors=True)
+    look = subprocess.run([sys.executable, 'scripts/look.py', str(CHROME), 'D:/look', '--again'],
+                          capture_output=True, text=True, errors='replace').stdout
+    print('\n'.join(line for line in look.splitlines() if len(line) < 120)[-3000:], flush=True)
+    dumps = list(Path('D:/').glob('look-again/Crashpad/reports/*.dmp'))
+    print(f'=== the short look: {len(dumps)} crash reports', flush=True)
+    for dump in dumps[:2]:
+        explain(dump, names)
 
 
 def link():

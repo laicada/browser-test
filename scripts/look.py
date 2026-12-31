@@ -264,9 +264,13 @@ def guard():
         time.sleep(2)
         free, commit = free_memory()
         quiet = time.monotonic() - LAST_MARK[0]
-        if free > 900 and commit > 2000 and quiet < 200:
+        # After a crash the next clicks would hit what lies under the browser,
+        # such as the window of the program that runs this machine.
+        crashed = [dump.name for dump in FOLDER.parent.glob('look-*/Crashpad/reports/*.dmp')]
+        if free > 900 and commit > 2000 and quiet < 200 and not crashed:
             continue
         print(f'GUARD: {free} MB free, {commit} MB to promise, {quiet:.0f} s after {LAST_MARK[1]}',
+              *crashed,
               flush=True)
         try:
             subprocess.run(['powershell', '-NoProfile', '-Command',
