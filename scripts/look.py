@@ -233,10 +233,59 @@ navigator.mediaSession.setActionHandler('nexttrack', () => { a.currentTime = 0; 
         pass
 
 
+class MemoryStatus(ctypes.Structure):
+    _fields_ = [('length', ctypes.c_ulong), ('load', ctypes.c_ulong)] + [
+        (name, ctypes.c_ulonglong) for name in (
+            'total', 'free', 'total_commit', 'free_commit', 'total_virtual',
+            'free_virtual', 'extended')]
+
+
+def free_memory():
+    """Megabytes: of the machine, and of what may still be promised."""
+    status = MemoryStatus(length=ctypes.sizeof(MemoryStatus))
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+    return status.free >> 20, status.free_commit >> 20
+
+
+LAST_MARK = [time.monotonic(), 'start']
+
+
+def mark(name):
+    LAST_MARK[:] = time.monotonic(), name
+    print(time.strftime('%H:%M:%S'), name, *free_memory(), flush=True)
+
+
+def guard():
+    """Ends it all with a report before the machine stops answering."""
+    while True:
+        time.sleep(2)
+        free, commit = free_memory()
+        quiet = time.monotonic() - LAST_MARK[0]
+        if free > 900 and commit > 2000 and quiet < 200:
+            continue
+        print(f'GUARD: {free} MB free, {commit} MB to promise, {quiet:.0f} s after {LAST_MARK[1]}',
+              flush=True)
+        subprocess.run(['powershell', '-NoProfile', '-Command',
+                        'Get-CimInstance Win32_Process | Sort-Object -Descending PrivatePageCount |'
+                        ' Select-Object -First 12 | ForEach-Object { "{0} {1} MB {2} s {3}" -f $_.ProcessId,'
+                        ' [int]($_.PrivatePageCount/1MB), [int]($_.UserModeTime/1e7),'
+                        ' "$($_.CommandLine)".Substring(0, [Math]::Min(170, "$($_.CommandLine)".Length)) }'],
+                       timeout=60)
+        try:
+            ImageGrab.grab().save(FOLDER / 'guard.png')
+        except OSError as error:
+            print(error)
+        subprocess.run(['taskkill', '/F', '/IM', 'chrome.exe'], capture_output=True)
+        try:
+            print_pictures()
+        finally:
+            os._exit(1)
+
+
 def shot(name, wait=1.2):
     time.sleep(wait)
     ImageGrab.grab().save(FOLDER / f'{name}.png')
-    print(name, flush=True)
+    mark(name)
 
 
 def click_shield():
@@ -256,7 +305,7 @@ def burst(name, action, count=16):
     frames = [(time.monotonic() - started, ImageGrab.grab()) for _ in range(count)]
     for moment, frame in frames:
         frame.crop((0, 0, 1100, 620)).save(FOLDER / f'{name}-{moment * 1000:04.0f}ms.png')
-    print(name, flush=True)
+    mark(name)
 
 
 def print_pictures():
@@ -1084,6 +1133,7 @@ def look_again():
     print((FOLDER / 'browser.log').read_text(errors='replace')[-6000:], flush=True)
 
 
+threading.Thread(target=guard, daemon=True).start()
 try:
     if '--again' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
