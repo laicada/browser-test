@@ -19,9 +19,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { kind: before, run: '52900766542', script: look_before }
-          - { kind: old, run: '52900766542', script: look }
-          - { kind: new, run: '52938963901', script: look }
+          - { kind: old, run: '52900766542', options: '' }
+          - { kind: new, run: '52938963901', options: '' }
+          - { kind: new-again, run: '52938963901', options: '--again' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -45,47 +45,247 @@ jobs:
           python -m pip install --quiet --disable-pip-version-check pyautogui==0.9.54 pillow
           python -m pip list
           "Image $env:ImageVersion"
-          Start-Process python -ArgumentList "scripts/${{ matrix.script }}.py D:/dist/Chrome-bin/chrome.exe D:/look --again" -RedirectStandardOutput D:/out.txt -RedirectStandardError D:/err.txt -WindowStyle Hidden
+          python scripts/start_look.py D:/dist/Chrome-bin/chrome.exe D:/look ${{ matrix.options }}
       - id: s1
         shell: pwsh
         run: |
-          Start-Sleep 35
+          Start-Sleep 20
           $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
-          "at=$("$line" -replace '[^\w.-]+', '_')" >> $env:GITHUB_OUTPUT
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: 'trace-${{ matrix.kind }}-01-${{ steps.s1.outputs.at }}', path: D:/err.txt, retention-days: 1 }
+        with: { name: 'trace-${{ matrix.kind }}-01-${{ steps.s1.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
       - id: s2
         shell: pwsh
         run: |
-          Start-Sleep 35
+          Start-Sleep 20
           $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
-          "at=$("$line" -replace '[^\w.-]+', '_')" >> $env:GITHUB_OUTPUT
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: 'trace-${{ matrix.kind }}-02-${{ steps.s2.outputs.at }}', path: D:/err.txt, retention-days: 1 }
+        with: { name: 'trace-${{ matrix.kind }}-02-${{ steps.s2.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
       - id: s3
         shell: pwsh
         run: |
-          Start-Sleep 35
+          Start-Sleep 20
           $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
-          "at=$("$line" -replace '[^\w.-]+', '_')" >> $env:GITHUB_OUTPUT
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: 'trace-${{ matrix.kind }}-03-${{ steps.s3.outputs.at }}', path: D:/err.txt, retention-days: 1 }
+        with: { name: 'trace-${{ matrix.kind }}-03-${{ steps.s3.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
       - id: s4
         shell: pwsh
         run: |
-          Start-Sleep 35
+          Start-Sleep 20
           $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
-          "at=$("$line" -replace '[^\w.-]+', '_')" >> $env:GITHUB_OUTPUT
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: 'trace-${{ matrix.kind }}-04-${{ steps.s4.outputs.at }}', path: D:/err.txt, retention-days: 1 }
+        with: { name: 'trace-${{ matrix.kind }}-04-${{ steps.s4.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
       - id: s5
         shell: pwsh
         run: |
-          Start-Sleep 35
+          Start-Sleep 20
           $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
-          "at=$("$line" -replace '[^\w.-]+', '_')" >> $env:GITHUB_OUTPUT
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: 'trace-${{ matrix.kind }}-05-${{ steps.s5.outputs.at }}', path: D:/err.txt, retention-days: 1 }
+        with: { name: 'trace-${{ matrix.kind }}-05-${{ steps.s5.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s6
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-06-${{ steps.s6.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s7
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-07-${{ steps.s7.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s8
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-08-${{ steps.s8.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s9
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-09-${{ steps.s9.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s10
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-10-${{ steps.s10.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s11
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-11-${{ steps.s11.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s12
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-12-${{ steps.s12.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s13
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-13-${{ steps.s13.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s14
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-14-${{ steps.s14.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s15
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-15-${{ steps.s15.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s16
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-16-${{ steps.s16.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s17
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-17-${{ steps.s17.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s18
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-18-${{ steps.s18.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s19
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-19-${{ steps.s19.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s20
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-20-${{ steps.s20.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s21
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-21-${{ steps.s21.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s22
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-22-${{ steps.s22.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s23
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-23-${{ steps.s23.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s24
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-24-${{ steps.s24.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s25
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-25-${{ steps.s25.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s26
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-26-${{ steps.s26.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s27
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-27-${{ steps.s27.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s28
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-28-${{ steps.s28.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s29
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-29-${{ steps.s29.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
+      - id: s30
+        shell: pwsh
+        run: |
+          Start-Sleep 20
+          $line = Get-Content D:/out.txt | Where-Object { $_.Length -lt 200 } | Select-Object -Last 1
+          "at=$("$line" -replace '[^\w.-]+', '_')_$((Get-Process python -ErrorAction SilentlyContinue).Count)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'trace-${{ matrix.kind }}-30-${{ steps.s30.outputs.at }}', path: D:/out.txt, retention-days: 1, if-no-files-found: ignore }
       - name: See from outside
         timeout-minutes: 1
         continue-on-error: true
