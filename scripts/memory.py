@@ -59,6 +59,13 @@ def start(*pages):
 def stop():
     subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F', '/T'], capture_output=True)
     time.sleep(3)
+    # After a crash the browser only offers the tabs of the last time and keeps
+    # no new ones until it is answered, so this has to look like a proper end.
+    path = FOLDER / 'profile' / 'Default' / 'Preferences'
+    if path.exists():
+        saved = json.loads(path.read_text(encoding='utf-8'))
+        saved.setdefault('profile', {})['exit_type'] = 'Normal'
+        path.write_text(json.dumps(saved), encoding='utf-8')
 
 
 def measure(name):
@@ -199,12 +206,8 @@ def main():
         start(*SITES)
         time.sleep(60)
         measure('10 real sites')
-        # Closed through DevTools, the browser would forget its tabs. After a
-        # crash it only offers them, so this has to look like a proper end.
+        # Closed through DevTools, the browser would forget its tabs.
         stop()
-        saved = json.loads((profile / 'Preferences').read_text(encoding='utf-8'))
-        saved['profile']['exit_type'] = 'Normal'
-        (profile / 'Preferences').write_text(json.dumps(saved), encoding='utf-8')
         watch_start('start with the 10 tabs of the last time', '--restore-last-session')
         return
     # A new profile gets its lists and other parts in the first minute.
