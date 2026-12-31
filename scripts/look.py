@@ -159,6 +159,22 @@ class Site(BaseHTTPRequestHandler):
             picture.save(data, 'PNG')
             self.answer('image/png', data.getvalue())
             return
+        if self.path.startswith('/tune'):
+            # A long name, no picture and no name at all, or no end.
+            self.answer('text/html; charset=utf-8', """<!doctype html><meta charset=utf-8>
+<title>Tune page</title><body style="background:#123;color:#fff;font:40px sans-serif">Click to play
+<audio id=a src=/wav loop></audio><script>
+const kind = location.search.slice(1), session = navigator.mediaSession;
+onclick = async () => {
+  await a.play();
+  if (kind == 'live') session.setPositionState({duration: Infinity, playbackRate: 1, position: 0});
+};
+if (kind == 'long') session.metadata = new MediaMetadata({
+  title: 'Симфония номер девять ре минор, часть четвёртая, запись с концерта', artist: 'Большой оркестр',
+  artwork: [{src: '/cover.png', sizes: '480x270', type: 'image/png'}]});
+if (kind == 'live') session.metadata = new MediaMetadata({title: 'Радио', artist: 'Прямой эфир'});
+</script>""".encode())
+            return
         if self.path.startswith('/whole'):
             # Takes the whole screen, as a player does.
             body = '''<!doctype html><meta charset=utf-8><title>Whole</title>
@@ -1049,6 +1065,42 @@ onfocus = () => document.body.append('focus', document.createElement('br'));
     subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
 
 
+def look_at_players():
+    """The player in the menu with real sites, and with the awkward cases."""
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    site = f'127.0.0.1:{server.server_port}'
+    profile = FOLDER.parent / 'look-players'
+    pages = {
+        '70-long-title': f'http://{site}/tune?long', '71-no-cover': f'http://{site}/tune?bare',
+        '72-live': f'http://{site}/tune?live',
+        '73-youtube': 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+        '74-soundcloud': 'https://soundcloud.com/forss/flickermood',
+        '75-bandcamp': 'https://c418.bandcamp.com/album/minecraft-volume-alpha',
+        '76-archive': 'https://archive.org/details/testmp3testfile',
+    }
+    subprocess.Popen([str(CHROME), f'--user-data-dir={profile}', '--no-first-run',
+                      '--no-default-browser-check', '--lang=ru', '--start-maximized', 'about:blank'])
+    time.sleep(8)
+    for name, address in pages.items():
+        pyautogui.hotkey('ctrl', 't')
+        time.sleep(1)
+        pyautogui.write(address, interval=.02)
+        pyautogui.hotkey('enter')
+        time.sleep(9 if 'https' in address else 3)
+        shot(f'{name}-page', 0)
+        # The first press plays on most of them, YouTube has a key.
+        pyautogui.click(*((500, 330) if 'https' not in address or 'youtube' in address
+                          else (120, 300)))
+        time.sleep(6)
+        pyautogui.click(*RING, button='right')
+        shot(f'{name}-player', 3)
+        pyautogui.hotkey('esc')
+        time.sleep(1)
+        pyautogui.hotkey('ctrl', 'w')
+        time.sleep(1)
+
+
 def look_again():
     """What the long run could not show: rooms, the way out, a film in its small window."""
     server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
@@ -1149,6 +1201,9 @@ try:
     if '--again' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_again()
+    elif '--players' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_at_players()
     elif '--keys' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_keys()
