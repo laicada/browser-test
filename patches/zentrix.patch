@@ -17433,10 +17433,10 @@ index 0000000..8b06d61
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_PINNED_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_player.cc b/chrome/browser/ui/views/zentrix/zentrix_player.cc
 new file mode 100644
-index 0000000..b9fb1d7
+index 0000000..46df75b
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_player.cc
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,695 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17479,6 +17479,7 @@ index 0000000..b9fb1d7
 +#include "services/media_session/public/cpp/media_position.h"
 +#include "services/media_session/public/mojom/media_session.mojom.h"
 +#include "skia/ext/image_operations.h"
++#include "skia/ext/skia_utils_base.h"
 +#include "third_party/skia/include/core/SkBitmap.h"
 +#include "third_party/skia/include/core/SkPath.h"
 +#include "third_party/skia/include/utils/SkParsePath.h"
@@ -17874,8 +17875,16 @@ index 0000000..b9fb1d7
 +    return part < 0 ? part + 1 : part;
 +  }
 +
-+  void OnCover(const SkBitmap& bitmap) {
++  void OnCover(const SkBitmap& received) {
 +    cover_ = gfx::ImageSkia();
++    // It comes as RGBA, and pictures in the wrong order for the system, which is
++    // BGRA on Windows, end the browser.
++    SkBitmap bitmap;
++    if (received.drawsNothing() ||
++        !skia::SkBitmapToN32OpaqueOrPremul(received, &bitmap)) {
++      SchedulePaint();
++      return;
++    }
 +    const int side = std::min(bitmap.width(), bitmap.height());
 +    SkBitmap square;
 +    if (side > 0 &&

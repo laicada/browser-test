@@ -1,6 +1,6 @@
 {
   "chromium_version": "160.0.8195.45",
-  "build":  8,
+  "build": 8,
   "first_stage_minutes": 284,
   "stage_minutes": 285,
   "resume_run": "52900766542",
