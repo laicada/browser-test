@@ -1,6 +1,12 @@
 [
  {
-  "kind": "build6-sleep",
+  "kind": "build5-first",
+  "run": "52864805124",
+  "artifact": "zentrix-win-x64",
+  "options": ""
+ },
+ {
+  "kind": "build6-first",
   "run": "52883173996",
   "artifact": "zentrix-win-x64",
   "options": ""

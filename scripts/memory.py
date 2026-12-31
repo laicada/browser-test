@@ -110,6 +110,37 @@ def in_settings(link, code):
             return message.get('result', {}).get('result', {}).get('value', message)
 
 
+def first_launches():
+    """How soon a brand-new profile shows its question and gets its ad rules."""
+    for number in range(6):
+        folder = FOLDER / f'new-{number}'
+        begin = time.monotonic()
+        subprocess.Popen([str(CHROME), f'--user-data-dir={folder}', '--remote-allow-origins=*',
+                          f'--remote-debugging-port={PORT}'],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        link, seen = None, {}
+        while time.monotonic() - begin < 60 and len(seen) < 3:
+            now = round(time.monotonic() - begin, 1)
+            if 'rules' not in seen and any((folder / 'Subresource Filter').glob('**/Ruleset Data')):
+                seen['rules'] = now
+            try:
+                if not link:
+                    page = next(t for t in targets() if 'zentrix' in t['url'])
+                    link = websocket.create_connection(page['webSocketDebuggerUrl'], timeout=20)
+                    seen['page'] = now
+                if 'question' not in seen and in_settings(link, '!!document.querySelector(".step")') is True:
+                    seen['question'] = now
+                    print('FOCUS', in_settings(link, 'document.hasFocus()'))
+            except (OSError, StopIteration):
+                pass
+            time.sleep(.1)
+        print('FIRST', KIND, number, seen, flush=True)
+        if link:
+            link.close()
+        subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F', '/T'], capture_output=True)
+        time.sleep(3)
+
+
 def put_to_sleep():
     """The memory part of the settings: what it says and what its button does."""
     start(*SITES)
@@ -230,6 +261,9 @@ def main():
             time.sleep(seconds)
             measure(f'10 real sites, {seconds} s later')
         stop()
+        return
+    if KIND.endswith('-first'):
+        first_launches()
         return
     if KIND.endswith('-sleep'):
         put_to_sleep()
