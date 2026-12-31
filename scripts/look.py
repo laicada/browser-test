@@ -469,18 +469,23 @@ def install(site):
         return
     time.sleep(2)
     subprocess.Popen([str(installed), '--lang=ru', '--force-prefers-no-reduced-motion',
-                      f'--zentrix-update-from=http://{site}/update.json', 'chrome://zentrix'])
+                      f'--zentrix-update-from={site}/update.json', 'chrome://zentrix'])
     time.sleep(4)
     pyautogui.moveTo(500, 500)
     pyautogui.scroll(-2600)
     shot('42-updating', 1)
     new = installed.with_name('new_chrome.exe')
-    wait_for('The update is there', new.exists, 120)
+    print('Before:', sorted(p.name for p in installed.parent.glob('1*')), flush=True)
+    wait_for('The update is there', new.exists, 180)
     shot('42a-updated', 4)
     print(sorted(p.name for p in installed.parent.iterdir()), flush=True)
     pyautogui.hotkey('ctrl', 'shift', 'w')
     wait_for('The new version replaces the old one', lambda: not new.exists(), 30)
     subprocess.Popen([str(installed), '--lang=ru'])
+    pyautogui.sleep(4)
+    pyautogui.hotkey('ctrl', 'l')
+    pyautogui.write('chrome://version', interval=.03)
+    pyautogui.hotkey('enter')
     shot('42b-after-the-update', 5)
     subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
 
@@ -894,7 +899,7 @@ def main():
     subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
     if INSTALLER.exists():
         try:
-            install(site)
+            install(f'http://{site}')
         except Exception as error:  # The other pictures are worth keeping.
             print('The installer scenes failed:', repr(error), flush=True)
     if 'chrome.exe' not in running:
@@ -1204,6 +1209,10 @@ try:
     elif '--players' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_players()
+    elif '--release' in sys.argv:
+        # An older build takes the published one, from where everyone gets it.
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        install('https://github.com/laicada/browser-test/releases/latest/download')
     elif '--keys' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_keys()
