@@ -53,5 +53,5 @@ jobs:
             signature = $env:SIGNATURE
           } | ConvertTo-Json | Set-Content D:/dist/update.json -Encoding utf8NoBOM
           gh release create "v$version" D:/dist/Zentrix-Setup.exe D:/dist/update.json `
-            --title "Zentrix $version" --notes "" --target $env:GITHUB_SHA --latest
+            --title "Zentrix $version" --notes-file notes.md --target $env:GITHUB_SHA --latest
           if ($LASTEXITCODE) { throw 'The release was not made' }
