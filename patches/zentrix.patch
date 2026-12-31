@@ -14143,10 +14143,10 @@ index 0000000..93680af
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MEMORY_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.cc b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
 new file mode 100644
-index 0000000..fa1730e
+index 0000000..66078db
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
-@@ -0,0 +1,954 @@
+@@ -0,0 +1,989 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14202,6 +14202,8 @@ index 0000000..fa1730e
 +#include "ui/views/controls/textfield/textfield_controller.h"
 +#include "ui/views/focus/focus_manager.h"
 +#include "ui/views/view.h"
++#include "ui/views/view_targeter.h"
++#include "ui/views/view_targeter_delegate.h"
 +#include "ui/views/widget/widget.h"
 +#include "ui/views/widget/widget_delegate.h"
 +
@@ -14214,12 +14216,12 @@ index 0000000..fa1730e
 +constexpr int kDiscMargin = 60;
 +constexpr int kItemSize = 44;
 +constexpr int kItemLabelGap = 10;
-+constexpr int kItemEndPadding = 12;
++constexpr int kItemEndPadding = 4;
 +constexpr int kLabelBelowGap = 6;
 +constexpr int kLabelBelowHeight = 20;
 +constexpr int kMaxLabelWidth = 150;
-+constexpr int kLabelEdgeGap = 14;
-+constexpr int kMaxLabelBelowWidth = 96;
++constexpr int kLabelEdgeGap = 8;
++constexpr int kMaxLabelBelowWidth = 108;
 +constexpr int kNameFieldWidth = 150;
 +constexpr int kNameFieldBelowWidth = 116;
 +constexpr int kNameFieldHeight = 28;
@@ -14285,7 +14287,9 @@ index 0000000..fa1730e
 +  return gfx::CubicBezier(.16, 1.1, .3, 1).Solve(t);
 +}
 +
-+class ItemView : public views::Button, public views::TextfieldController {
++class ItemView : public views::Button,
++                 public views::TextfieldController,
++                 public views::ViewTargeterDelegate {
 +  METADATA_HEADER(ItemView, views::Button)
 +
 + public:
@@ -14308,6 +14312,24 @@ index 0000000..fa1730e
 +    views::FocusRing::Remove(this);
 +    SetPaintToLayer();
 +    layer()->SetFillsBoundsOpaquely(false);
++    SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
++  }
++
++  // views::ViewTargeterDelegate:
++  // The room for the glow lies over the names of the items next to it.
++  bool DoesIntersectRect(const views::View* target,
++                         const gfx::Rect& rect) const override {
++    gfx::Rect circle(GetCircleCenter(), gfx::Size());
++    circle.Outset(kItemSize / 2 + 2);
++    gfx::Rect label = circle;
++    if (label_below_) {
++      label = gfx::Rect((width() - label_width_) / 2, circle.bottom(),
++                        label_width_, height() - circle.bottom());
++    } else {
++      label.set_width(kItemLabelGap + label_width_);
++      label.set_x(circle.x() - label.width());
++    }
++    return rect.Intersects(circle) || rect.Intersects(label);
 +  }
 +
 +  void SetLabel(const std::u16string& label) {
@@ -14316,7 +14338,7 @@ index 0000000..fa1730e
 +    UpdateLabel();
 +  }
 +
-+  // The room between the circle and the edge of the disc.
++  // The room between the edge of the window and the circle.
 +  void SetMaxLabelWidth(int width) {
 +    if (width != max_label_width_) {
 +      max_label_width_ = width;
@@ -14405,7 +14427,7 @@ index 0000000..fa1730e
 +    if (field_) {
 +      const int left =
 +          label_below_ ? (width() - kNameFieldBelowWidth) / 2
-+                       : kPadding + kItemSize + kItemLabelGap;
++                       : kPadding + kItemEndPadding;
 +      const int top = label_below_
 +                          ? kPadding + kItemSize + kLabelBelowGap - 4
 +                          : kPadding + (kItemSize - kNameFieldHeight) / 2;
@@ -14426,8 +14448,9 @@ index 0000000..fa1730e
 +
 +  // Middle of the circle inside the view.
 +  gfx::Point GetCircleCenter() const {
-+    return gfx::Point(label_below_ ? GetWantedSize().width() / 2
-+                                   : kPadding + kItemSize / 2,
++    return gfx::Point(label_below_
++                          ? GetWantedSize().width() / 2
++                          : GetSideWidth() - kPadding - kItemSize / 2,
 +                      kPadding + kItemSize / 2);
 +  }
 +
@@ -14473,10 +14496,11 @@ index 0000000..fa1730e
 +          gfx::Canvas::TEXT_ALIGN_CENTER);
 +      return;
 +    }
-+    canvas->DrawStringRect(
++    // On the inner side: the circles lie along the edge of the disc.
++    canvas->DrawStringRectWithFlags(
 +        label_, fonts_, color,
-+        gfx::Rect(kPadding + kItemSize + kItemLabelGap, kPadding,
-+                  label_width_ + kItemEndPadding, kItemSize));
++        gfx::Rect(kPadding, kPadding, kItemEndPadding + label_width_, kItemSize),
++        gfx::Canvas::TEXT_ALIGN_RIGHT);
 +  }
 +
 +  void OnFocus() override {
@@ -14593,11 +14617,9 @@ index 0000000..fa1730e
 +    for (size_t i = 0; i < items_.size(); ++i) {
 +      const gfx::Vector2dF way = GetWay(i);
 +      if (!shape_.labels_below) {
-+        const float edge = std::sqrt(
-+            std::pow(shape_.disc_radius, 2.f) - std::pow(way.y() + 10, 2.f));
 +        items_[i]->SetMaxLabelWidth(std::min<int>(
-+            kMaxLabelWidth, edge - way.x() - kItemSize / 2 - kItemLabelGap -
-+                                kLabelEdgeGap));
++            kMaxLabelWidth, shape_.center.x() + way.x() - kItemSize / 2 -
++                                kItemLabelGap - kLabelEdgeGap));
 +      }
 +      const gfx::Point middle = items_[i]->GetCircleCenter();
 +      items_[i]->SetBoundsRect(gfx::Rect(
@@ -14745,11 +14767,24 @@ index 0000000..fa1730e
 +      const float step = std::min(41.f, 172.f / std::max(1, count - 1));
 +      return 90 + step * ((count - 1) / 2.f - item);
 +    }
-+    if (count < 5) {
-+      return 8 + 20 * item;
-+    }
-+    // Even steps. Further down a name would run into the circle above it.
-+    return 2 + 68.f * item / (count - 1);
++    // Around the middle of the quarter that is in the window.
++    constexpr float kFirst = 7;
++    constexpr float kLast = 74;
++    constexpr float kMaxStep = 17;
++    const float half =
++        std::min(kLast - kFirst, kMaxStep * (count - 1)) / 2;
++    const float first = (kFirst + kLast) / 2 - half;
++    const float last = (kFirst + kLast) / 2 + half;
++    const float part = count > 1 ? static_cast<float>(item) / (count - 1) : 0;
++    // With even steps along the arc the lowest names, which lie side by side,
++    // look crowded, and with rows of the same height the upper ones do. This is
++    // in between.
++    constexpr float kRows = .3f;
++    constexpr float kDegree = std::numbers::pi_v<float> / 180;
++    const float top = std::sin(first * kDegree);
++    const float bottom = std::sin(last * kDegree);
++    return (1 - kRows) * std::lerp(first, last, part) +
++           kRows * std::asin(std::lerp(top, bottom, part)) / kDegree;
 +  }
 +
 +  ItemView* AddItem(const std::u16string& label,
@@ -14807,7 +14842,7 @@ index 0000000..fa1730e
 +    }
 +    if (rooms.size() < Rooms::kMaxRooms) {
 +      ItemView* item = AddItem(
-+          IsRussian() ? u"Новая комната" : u"New room", kNewIcon,
++          IsRussian() ? u"Новая" : u"New", kNewIcon,
 +          base::BindRepeating(&ContentsView::AskName, base::Unretained(this),
 +                              rooms.size(), RoomAction::kCreate, rooms.size(),
 +                              std::u16string()));
@@ -15103,7 +15138,7 @@ index 0000000..fa1730e
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.h b/chrome/browser/ui/views/zentrix/zentrix_menu.h
 new file mode 100644
-index 0000000..4780d27
+index 0000000..2eff873
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_menu.h
 @@ -0,0 +1,108 @@
@@ -15151,7 +15186,7 @@ index 0000000..4780d27
 +  // From the ring to the middle of each item's circle.
 +  float item_distance;
 +  // The items go around the lower half of the ring with their names below,
-+  // instead of filling the corner of the window.
++  // instead of filling the corner of the window with their names on the left.
 +  bool labels_below;
 +};
 +
@@ -15217,7 +15252,7 @@ index 0000000..4780d27
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.cc b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
 new file mode 100644
-index 0000000..b52a1b4
+index 0000000..f7e1386
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
 @@ -0,0 +1,1407 @@
@@ -16322,10 +16357,10 @@ index 0000000..b52a1b4
 +  MenuShape shape;
 +  if (home_) {
 +    shape = {GetHomeCenter(), kHomeRingSize, kHomeRingEdge, kHomeRingGlow,
-+             250.f, 165.f, true};
++             250.f, 186.f, true};
 +  } else {
 +    shape = {gfx::PointF(kRingCenterX, kRingCenterY), kRingSize, kRingEdge,
-+             kRingGlow, 432.f, 290.f, false};
++             kRingGlow, 432.f, 388.f, false};
 +  }
 +  menu_ = std::make_unique<Menu>(
 +      GetWidget(), GetBoundsInScreen(),
