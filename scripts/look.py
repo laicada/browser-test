@@ -2,6 +2,7 @@
 
 import base64
 import ctypes
+import faulthandler
 import glob
 import hashlib
 import io
@@ -251,6 +252,8 @@ LAST_MARK = [time.monotonic(), 'start']
 
 
 def mark(name):
+    # Where it stands goes to the error output if the next one takes too long.
+    faulthandler.dump_traceback_later(80, repeat=True)
     LAST_MARK[:] = time.monotonic(), name
     print(time.strftime('%H:%M:%S'), name, *free_memory(), flush=True)
 
@@ -1136,6 +1139,7 @@ def look_again():
     print((FOLDER / 'browser.log').read_text(errors='replace')[-6000:], flush=True)
 
 
+faulthandler.dump_traceback_later(80, repeat=True)
 threading.Thread(target=guard, daemon=True).start()
 try:
     if '--again' in sys.argv:

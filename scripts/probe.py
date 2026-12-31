@@ -1,9 +1,9 @@
-"""Says whether this machine lets pictures of its screen be taken."""
-import time
+"""A picture of the screen into the log, taken by a program of its own."""
+import base64
+import io
 
-from PIL import ImageGrab, __version__
+from PIL import ImageGrab
 
-print('Pillow', __version__, flush=True)
-for number in range(3):
-    started = time.monotonic()
-    print('size', ImageGrab.grab().size, f'{time.monotonic() - started:.2f}', flush=True)
+data = io.BytesIO()
+ImageGrab.grab().convert('RGB').save(data, 'WEBP', quality=60)
+print('PROBE', base64.b64encode(data.getvalue()).decode(), flush=True)

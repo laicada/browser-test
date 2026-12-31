@@ -1,0 +1,1074 @@
+"""Uses the built browser like a person would and saves pictures of its window."""
+
+import base64
+import ctypes
+import glob
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ctypes.windll.shcore.SetProcessDpiAwareness(2)
+
+import pyautogui  # noqa: E402
+from PIL import Image, ImageGrab  # noqa: E402
+
+pyautogui.FAILSAFE = False
+CHROME, FOLDER = Path(sys.argv[1]), Path(sys.argv[2])
+INSTALLER = CHROME.parent.parent / 'mini_installer.exe'
+# Middle of the ring in the window, see zentrix_style.h.
+RING = (26, 22)
+SLOW_SECONDS = 6
+
+PAGE = '''<!doctype html><html lang="ru"><meta charset="utf-8"><title>{title}</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>
+<circle cx='8' cy='8' r='7' fill='{color}'/></svg>">
+<style>body{{font:17px/1.6 Segoe UI,sans-serif;margin:0;background:#f4f1ea;color:#222}}
+header{{background:{color};color:#fff;padding:60px 90px;font-size:42px}}main{{padding:30px 90px;max-width:700px}}</style>
+<header>{title}</header><main><p>{text}</p><p>{text}</p><p>{text}</p></main></html>'''
+# Says itself what of it was blocked.
+ADS_PAGE = '''<!doctype html><html lang="ru"><meta charset="utf-8"><title>Реклама</title>
+<style>body{font:17px/1.7 Segoe UI,sans-serif;margin:40px 90px;background:#f4f1ea;color:#222}
+.cookie-banner,.late{background:#c33;color:#fff;padding:14px;margin:8px 0}video{display:block;background:#999}</style>
+<h1>Проверка блокировки</h1><ol id="out"></ol>
+<aside class="cookie-banner">Мы используем cookie</aside><div id="late"></div>
+<video id="film" autoplay muted playsinline width="160" height="90"></video>
+<p><button id="open" style="font-size:20px;padding:14px 30px">Открыть рекламное окно</button></p>
+<script>
+window.say = (name, good, text) => { const li = document.createElement('li');
+  li.textContent = `${good ? 'OK' : 'ПЛОХО'}: ${name}: ${text}`; li.style.color = good ? '#165' : '#b00';
+  document.getElementById('out').append(li); };
+const load = (name, src, wanted) => { const s = document.createElement('script'); s.src = src;
+  s.onload = () => say(name, wanted, 'загрузился'); s.onerror = () => say(name, !wanted, 'не загрузился');
+  document.head.append(s); };
+load('рекламный скрипт', 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', false);
+load('слежка', 'https://www.google-analytics.com/analytics.js', false);
+load('слежка Яндекса', 'https://mc.yandex.ru/metrika/tag.js', false);
+load('обычный скрипт', 'https://code.jquery.com/jquery-3.7.1.min.js', true);
+load('свой скрипт', '/own.js', true);
+const hidden = selector => getComputedStyle(document.querySelector(selector)).display === 'none';
+say('окно про cookie', hidden('.cookie-banner'), hidden('.cookie-banner') ? 'скрыто' : 'видно');
+setTimeout(() => {
+  document.getElementById('late').innerHTML = '<div id="cookie-banner" class="late">Поздний баннер</div>';
+  requestAnimationFrame(() => say('поздний баннер', hidden('#cookie-banner'), hidden('#cookie-banner') ? 'скрыт' : 'виден'));
+  Notification.requestPermission().then(p => say('уведомления', p === 'denied', p));
+}, 700);
+const frame = document.createElement('iframe'); frame.width = 200; frame.height = 40;
+frame.srcdoc = `<script src="/own.js" onload="parent.say('свой скрипт во вложенной странице', true, 'загрузился')" onerror="parent.say('свой скрипт во вложенной странице', false, 'не загрузился')"><\\/script>`;
+document.body.append(frame);
+(async () => {
+  const canvas = document.createElement('canvas'); canvas.width = 160; canvas.height = 90;
+  const c = canvas.getContext('2d'); let n = 0;
+  const timer = setInterval(() => { c.fillStyle = `hsl(${n * 20} 60% 50%)`; c.fillRect(0, 0, 160, 90); n++; }, 40);
+  const recorder = new MediaRecorder(canvas.captureStream(25), {mimeType: 'video/webm'}); const parts = [];
+  recorder.ondataavailable = e => parts.push(e.data);
+  recorder.onstop = () => { clearInterval(timer); film.src = URL.createObjectURL(new Blob(parts, {type: 'video/webm'})); film.loop = true;
+    setTimeout(() => say('видео до клика', film.paused, film.paused ? 'ждёт' : 'играет'), 900); };
+  recorder.start(); setTimeout(() => recorder.stop(), 1000);
+})();
+document.getElementById('open').onclick = () => {
+  const w = window.open('POPUP'); say('рекламное окно', !w, w ? 'открылось' : 'не открылось');
+  setTimeout(() => say('видео после клика', !film.paused, film.paused ? 'стоит' : 'играет'), 900); };
+</script></html>'''.replace('POPUP', 'https://hiasor.com/')
+PAGES = {'Поля': 'seagreen', 'Маяк': 'steelblue', 'Кофе': 'sienna', 'Лес': 'darkolivegreen'}
+
+
+FILM = b'''<!doctype html><title>Film</title>
+<body style="background:#fff"><canvas id=c width=640 height=360></canvas><video id=v loop controls></video>
+<script>
+const p = c.getContext('2d'); let n = 0;
+setInterval(() => { p.fillStyle = '#134'; p.fillRect(0, 0, 640, 360); p.fillStyle = '#fc6';
+  p.beginPath(); p.arc(320 + 200 * Math.cos(n / 20), 180, 60, 0, 7); p.fill(); n++; }, 40);
+onclick = () => {
+  onclick = null;
+  const audio = new AudioContext(), tone = audio.createOscillator(), out = audio.createMediaStreamDestination();
+  tone.connect(out); tone.start();
+  const film = new MediaRecorder(new MediaStream([...c.captureStream(25).getTracks(), ...out.stream.getTracks()]));
+  const parts = [];
+  film.ondataavailable = e => parts.push(e.data);
+  film.onstop = () => { c.remove(); v.src = URL.createObjectURL(new Blob(parts, {type: film.mimeType})); v.play(); };
+  film.start(); setTimeout(() => film.stop(), 6000);
+};
+</script>'''
+
+
+class Site(BaseHTTPRequestHandler):
+    ticks = []
+
+    def do_GET(self):
+        if self.path.startswith('/file'):
+            # A file that takes about six seconds.
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Disposition', 'attachment; filename="notes.txt"')
+            self.send_header('Content-Length', str(60 * 65536))
+            self.end_headers()
+            try:
+                for _ in range(60):
+                    self.wfile.write(b'text ' * 13107 + b'\n')
+                    time.sleep(.1)
+            except OSError:
+                pass
+            return
+        if self.path.startswith('/tick'):
+            self.ticks.append(time.monotonic())
+            self.answer('text/plain', b'ok')
+            return
+        if self.path.startswith('/wav'):
+            # Forty seconds of a quiet tone.
+            size = 40 * 8000
+            head = (b'RIFF' + (36 + size).to_bytes(4, 'little') + b'WAVEfmt ' +
+                    (16).to_bytes(4, 'little') + (1).to_bytes(2, 'little') * 2 +
+                    (8000).to_bytes(4, 'little') * 2 + (1).to_bytes(2, 'little') +
+                    (8).to_bytes(2, 'little') + b'data' + size.to_bytes(4, 'little'))
+            body = head + bytes(128 + (8 if i % 20 < 10 else -8) for i in range(size))
+            self.send_response(200)
+            self.send_header('Content-Type', 'audio/wav')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except OSError:
+                pass
+            return
+        if self.path.startswith('/whole'):
+            # Takes the whole screen, as a player does.
+            body = '''<!doctype html><meta charset=utf-8><title>Whole</title>
+<body style="margin:0;height:100vh;box-sizing:border-box;border:12px solid #e33;background:#226;color:#fff;font:40px sans-serif">
+All four red edges must be seen<script>
+onclick = () => document.documentElement.requestFullscreen();
+</script>'''
+            self.answer('text/html', body.encode())
+            return
+        if self.path.startswith('/song'):
+            body = """<!doctype html><meta charset=utf-8><title>Song</title>
+<body style="background:#123;color:#fff;font:40px sans-serif">Click to play
+<audio id=a src=/wav loop></audio><script>
+onclick = () => a.play();
+navigator.mediaSession.metadata = new MediaMetadata({title: 'Northern Light', artist: 'Test Band'});
+navigator.mediaSession.setActionHandler('nexttrack', () => { a.currentTime = 0; });
+</script>""".encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith('/film'):
+            # Films six seconds of a moving circle with a tone, then plays that.
+            self.answer('text/html; charset=utf-8', FILM)
+            return
+        if self.path.startswith('/busy'):
+            self.answer('text/html', b'<title>Busy</title><script>setInterval(() => fetch("/tick?" + Math.random()), 500)</script>')
+            return
+        if self.path.startswith('/update.json'):
+            data = INSTALLER.read_bytes()
+            self.answer('application/json', json.dumps({
+                'version': '999.0.0.0', 'size': len(data),
+                'url': f'http://{self.headers["Host"]}/setup.exe',
+                'sha256': hashlib.sha256(data).hexdigest()}).encode())
+            return
+        if self.path.startswith('/setup.exe'):
+            print('The browser downloads its update', flush=True)
+            self.answer('application/octet-stream', INSTALLER.read_bytes())
+            return
+        if self.path.startswith(('/ads', '/own.js')):
+            body = ADS_PAGE if self.path.startswith('/ads') else '/* own */'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8'
+                             if self.path.startswith('/ads') else 'text/javascript')
+            self.end_headers()
+            self.wfile.write(body.encode())
+            return
+        number = int(self.path.strip('/')) if self.path.strip('/').isdigit() else 0
+        if self.path.startswith('/slow'):
+            time.sleep(SLOW_SECONDS)
+        title = list(PAGES)[number % len(PAGES)]
+        body = PAGE.format(title=title, color=PAGES[title],
+                           text='Обычный текст страницы, чтобы было видно, как она выглядит. ' * 4)
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.end_headers()
+        try:
+            self.wfile.write(body.encode())
+        except OSError:
+            pass
+
+    def answer(self, kind, body):
+        self.send_response(200)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def shot(name, wait=1.2):
+    time.sleep(wait)
+    ImageGrab.grab().save(FOLDER / f'{name}.png')
+    print(name, flush=True)
+
+
+def click_shield():
+    """The first icon right of the address in the unfolded line."""
+    line = ImageGrab.grab((300, 14, 715, 31)).convert('L')
+    lit = [x for x in range(line.width)
+           if max(line.crop((x, 0, x + 1, line.height)).getdata()) > 90]
+    end = next((b for b, c in zip(lit, lit[1:]) if c - b > 9), lit[-1])
+    print('shield at', 300 + lit[0], 300 + end, flush=True)
+    pyautogui.click(300 + (lit[0] + end) // 2, 22)
+
+
+def burst(name, action, count=16):
+    """Pictures taken one right after another while something moves."""
+    threading.Timer(.05, action).start()
+    started = time.monotonic()
+    frames = [(time.monotonic() - started, ImageGrab.grab()) for _ in range(count)]
+    for moment, frame in frames:
+        frame.crop((0, 0, 1100, 620)).save(FOLDER / f'{name}-{moment * 1000:04.0f}ms.png')
+    print(name, flush=True)
+
+
+def print_pictures():
+    """Puts small copies into the log, for those who can read only that."""
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, 'w') as archive:
+        for path in sorted(FOLDER.glob('*.png')):
+            picture = io.BytesIO()
+            Image.open(path).convert('RGB').save(picture, 'WEBP', quality=70)
+            archive.writestr(f'{path.stem}.webp', picture.getvalue())
+    text = base64.b64encode(packed.getvalue()).decode()
+    print('PICTURES BEGIN')
+    for start in range(0, len(text), 4000):
+        print(text[start:start + 4000])
+    print('PICTURES END', flush=True)
+
+
+def make_extensions(folder, profile):
+    """Two extensions, both pinned: one with a window, one that only has a menu."""
+    ids = []
+    for name, popup in (('Magenta', True), ('Plain', False)):
+        home = (folder / name).resolve()
+        home.mkdir(parents=True, exist_ok=True)
+        Image.new('RGB', (48, 48), 'magenta' if popup else 'orange').save(home / 'icon.png')
+        action = {'default_icon': 'icon.png', 'default_title': name}
+        if popup:
+            action['default_popup'] = 'popup.html'
+            (home / 'popup.html').write_text(
+                '<body style="width:220px;font:16px sans-serif"><h3>Extension</h3>It works.')
+        (home / 'manifest.json').write_text(json.dumps({
+            'manifest_version': 3, 'name': name, 'version': '1',
+            'icons': {'48': 'icon.png'}, 'action': action}))
+        path = str(home)
+        digest = hashlib.sha256((path[0].upper() + path[1:]).encode('utf-16-le')).hexdigest()[:32]
+        ids.append(''.join(chr(ord('a') + int(c, 16)) for c in digest))
+    (profile / 'Default').mkdir(parents=True, exist_ok=True)
+    (profile / 'Default' / 'Preferences').write_text(
+        json.dumps({'extensions': {'pinned_extensions': ids}}))
+    return ','.join(str((folder / name).resolve()) for name in ('Magenta', 'Plain'))
+
+
+def find_color(color, box):
+    """The middle of what has this color in a part of the screen."""
+    part = ImageGrab.grab(box).convert('RGB')
+    spots = [(i % part.width, i // part.width) for i, pixel in enumerate(part.getdata())
+             if all(abs(a - b) < 40 for a, b in zip(pixel, color))]
+    if not spots:
+        print('No such color', color, flush=True)
+        return None
+    return (box[0] + sum(x for x, _ in spots) // len(spots),
+            box[1] + sum(y for _, y in spots) // len(spots))
+
+
+def play():
+    """A program that fills the screen, like a game."""
+    code = ('import tkinter as t; w = t.Tk(); w.attributes("-fullscreen", True);'
+            'w.configure(bg="navy"); w.after(300, w.focus_force); w.after(26000, w.destroy); w.mainloop()')
+    Site.ticks.clear()
+    time.sleep(6)
+    before = len(Site.ticks)
+    game = subprocess.Popen([sys.executable, '-c', code])
+    time.sleep(2)
+    pyautogui.click(500, 400)
+    # It is noticed within five seconds.
+    time.sleep(10)
+    Site.ticks.clear()
+    time.sleep(8)
+    during = len(Site.ticks)
+    ImageGrab.grab().save(FOLDER / '31-game.png')
+    game.wait()
+    Site.ticks.clear()
+    time.sleep(6)
+    print(f'Gaming mode: the page asked {before} times in 6 s before the game, {during} in 8 s '
+          f'during it, {len(Site.ticks)} in 6 s after it', flush=True)
+
+
+def wait_for(what, condition, seconds):
+    started = time.monotonic()
+    while time.monotonic() - started < seconds:
+        if condition():
+            print(f'{what}: {time.monotonic() - started:.0f} s', flush=True)
+            return True
+        time.sleep(.5)
+    print(f'{what}: NOT in {seconds} s', flush=True)
+    return False
+
+
+def is_running(name):
+    return name in subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {name}'],
+                                  capture_output=True, text=True).stdout
+
+
+def install(site):
+    """The installer, the first launch and an update, like on a person's computer."""
+    home = Path(os.environ['LOCALAPPDATA']) / 'Zentrix'
+    installed = home / 'Application' / 'chrome.exe'
+    work = pyautogui.size()
+    # The window stands in the middle above the task bar and is 380 x 420.
+    left, top = (work[0] - 380) // 2, (work[1] - 48 - 420) // 2
+    # The first builds kept their data in the folder of Chromium.
+    old = home.parent / 'Chromium' / 'User Data'
+    for name in ('Zentrix Lists', 'Default'):
+        (old / name).mkdir(parents=True, exist_ok=True)
+    (old / 'Default' / 'kept.txt').write_text('kept')
+    setup = subprocess.Popen([str(INSTALLER), '--verbose-logging'])
+    wait_for('The installer opens', lambda: is_running('setup.exe'), 60)
+    shot('40-installer', 3)
+    pyautogui.click(left + 190, top + 366)
+    shot('40a-installer-settings', 1.5)
+    pyautogui.click(left + 190, top + 366)
+    time.sleep(1)
+    pyautogui.click(left + 190, top + 311)
+    shot('40b-installing', 1)
+    shot('40c-installing', 4)
+    for number in range(40):
+        if setup.poll() is not None or is_running('chrome.exe'):
+            break
+        shot(f'40d-installing-{number:02}', .4)
+    wait_for('The installer ends', lambda: setup.poll() is not None, 120)
+    print('The installer returned', setup.poll(), 'installed:', installed.exists(), flush=True)
+    log = Path(os.environ['TEMP']) / 'chromium_installer.log'
+    if log.exists():
+        print('INSTALLER LOG', log.read_text(errors='replace')[-5000:], flush=True)
+    print('Old data moved:', (home / 'User Data' / 'Default' / 'kept.txt').exists(), flush=True)
+    shot('41-first-launch', 4)
+    for number in range(4):
+        pyautogui.press('tab')
+        pyautogui.press('enter')
+        shot(f'41{"abcd"[number]}-first-launch', 2.5)
+    # Closed as a person does it, or the next start offers to bring pages back.
+    pyautogui.hotkey('ctrl', 'shift', 'w')
+    time.sleep(4)
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+    if not installed.exists():
+        return
+    time.sleep(2)
+    subprocess.Popen([str(installed), '--lang=ru', '--force-prefers-no-reduced-motion',
+                      f'--zentrix-update-from=http://{site}/update.json', 'chrome://zentrix'])
+    time.sleep(4)
+    pyautogui.moveTo(500, 500)
+    pyautogui.scroll(-2600)
+    shot('42-updating', 1)
+    new = installed.with_name('new_chrome.exe')
+    wait_for('The update is there', new.exists, 120)
+    shot('42a-updated', 4)
+    print(sorted(p.name for p in installed.parent.iterdir()), flush=True)
+    pyautogui.hotkey('ctrl', 'shift', 'w')
+    wait_for('The new version replaces the old one', lambda: not new.exists(), 30)
+    subprocess.Popen([str(installed), '--lang=ru'])
+    shot('42b-after-the-update', 5)
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+
+
+def main():
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    site = f'127.0.0.1:{server.server_port}'
+    print('Screen', pyautogui.size(), flush=True)
+    log = (FOLDER / 'browser.log').open('wb')
+
+    def start(*options):
+        subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-profile"}',
+                          '--no-first-run', '--no-default-browser-check', '--lang=ru',
+                          '--enable-logging=stderr',
+                          # These machines have animations turned off.
+                          '--force-prefers-no-reduced-motion',
+                          *sys.argv[3:], *options], stdout=log, stderr=log)
+
+    # Lets the page that puts tabs to sleep open.
+    profile = FOLDER.parent / 'look-profile'
+    profile.mkdir(parents=True, exist_ok=True)
+    (profile / 'Local State').write_text('{"internal_only_uis_enabled": true}')
+    added = make_extensions(FOLDER.parent / 'look-extensions', profile)
+    start(f'--load-extension={added}',
+          '--disable-features=DisableLoadExtensionCommandLineSwitch',
+          '--enable-features=CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/2s',
+          '--window-position=0,0', '--window-size=1000,700', f'http://{site}/0')
+    # The first page of a new profile may stay blank until it is reloaded.
+    time.sleep(10)
+    pyautogui.hotkey('f5')
+    shot('01-site', 2)
+
+    def key(*keys):
+        pyautogui.hotkey(*keys)
+
+    def forward():
+        # With Alt held, pyautogui's arrow is a digit of the number pad.
+        extended, up = 1, 2
+        press = ctypes.windll.user32.keybd_event
+        for code, flags in ((0x12, 0), (0x27, extended), (0x27, extended | up), (0x12, up)):
+            press(code, 0, flags, 0)
+
+    def ring(button='left'):
+        # The frame of a window that is not maximized is a few points wide.
+        pyautogui.click(RING[0], RING[1], button=button)
+
+    key('win', 'up')
+    pyautogui.moveTo(600, 500)
+    shot('02-maximized')
+    pyautogui.moveTo(*RING)
+    shot('03-ring-hovered', .5)
+    burst('04-unfolding', ring)
+    shot('05-unfolded')
+    pyautogui.write('127', interval=.08)
+    shot('06-typing')
+    key('esc')
+    shot('07-folded-by-escape')
+    key('ctrl', 'l')
+    shot('08-unfolded-by-keys')
+    pyautogui.click(600, 500)
+    shot('09-folded-by-click')
+    burst('10-menu', lambda: ring('right'))
+    shot('11-menu')
+    key('esc')
+    shot('12-menu-closed')
+    for number in range(1, 6):
+        start(f'http://{site}/{number}')
+        time.sleep(1.5)
+    pyautogui.moveTo(600, 500)
+    shot('13-tabs')
+    burst('14-light-moves', lambda: key('ctrl', '1'))
+    key('ctrl', 'l')
+    pyautogui.write(f'{site}/slow\n', interval=.02)
+    shot('15-loading', 1.5)
+    shot('16-loading-later', .3)
+    time.sleep(SLOW_SECONDS)
+    key('ctrl', 'f')
+    shot('17-find')
+    key('esc')
+    # New tab: the big ring in the middle, 40% down the page.
+    burst('18-ring-flies-home', lambda: key('ctrl', 't'))
+    shot('18-new-tab', 1.5)
+    width, height = pyautogui.size()
+    middle = (width // 2, 44 + round((height - 48 - 44) * .4))
+    pyautogui.click(*middle)
+    shot('18a-new-tab-line')
+    pyautogui.click(100, 600)
+    shot('18b-new-tab-clicked-outside')
+    pyautogui.write('ma', interval=.1)
+    shot('18c-new-tab-typing', 2)
+    key('ctrl', 'a')
+    pyautogui.write('20% of 500', interval=.05)
+    shot('18ca-sum', 2)
+    key('ctrl', 'a')
+    pyautogui.write('settin', interval=.05)
+    shot('18cb-page-of-browser', 2)
+    key('esc')
+    shot('18d-new-tab-escape')
+    burst('18e-new-tab-menu', lambda: pyautogui.click(*middle, button='right'))
+    shot('18f-new-tab-menu')
+    # The profile is the third one, right below the ring.
+    pyautogui.click(middle[0], middle[1] + 165)
+    shot('18fa-new-tab-profile', 2.5)
+    key('esc')
+    pyautogui.click(*middle, button='right')
+    time.sleep(1)
+    key('esc')
+    time.sleep(.5)
+    pyautogui.write(f'{site}/2', interval=.02)
+    burst('18g-ring-flies-to-strip', lambda: key('enter'))
+    shot('18h-arrived', 2)
+    key('alt', 'left')
+    time.sleep(1.5)
+    pyautogui.write('ab', interval=.1)
+    shot('18i-back-and-typing')
+    key('esc')
+    forward()
+    shot('18j-forward', 2)
+    key('ctrl', 'w')
+    key('alt', 'f')
+    shot('19-main-menu')
+    key('esc')
+    key('esc')
+    pyautogui.click(600, 500)
+    key('ctrl', 'd')
+    shot('20-bookmark-bubble')
+    key('enter')
+    key('ctrl', 'l')
+    shot('20a-favorites-on-page')
+    pyautogui.click(600, 500)
+    time.sleep(.5)
+    pyautogui.scroll(-600)
+    shot('20b-page-has-the-mouse-again')
+    ring('right')
+    time.sleep(1.2)
+    pyautogui.click(26 + 290, 22 + 10)
+    shot('21-history-from-menu', 2.5)
+    key('ctrl', 'w')
+    key('ctrl', 'l')
+    pyautogui.write(f'{site}/file', interval=.02)
+    burst('24-downloads-ring-appears', lambda: key('enter'))
+    shot('24a-downloading', 1.5)
+    time.sleep(3)
+    burst('24b-downloads-ring-leaves', lambda: None, count=70)
+    shot('24c-downloaded', 2)
+    key('ctrl', 'j')
+    shot('24d-downloads-page', 2)
+    # The settings, from the menu of the ring.
+    key('ctrl', '1')
+    pyautogui.click(600, 500)
+    ring('right')
+    time.sleep(1.2)
+    pyautogui.click(26 + 160, 22 + 242)
+    shot('26-profile-from-menu', 2.5)
+    key('esc')
+    ring('right')
+    time.sleep(1.2)
+    pyautogui.click(26 + 99, 22 + 273)
+    shot('26a-settings', 3)
+    pyautogui.click(80, 400)
+    key('tab')
+    key('right')
+    shot('26b-settings-white', 2)
+    key('left')
+    key('tab')
+    for _ in range(8):
+        key('right')
+    key('tab')
+    key('space')
+    shot('26c-settings-light', 1)
+    pyautogui.scroll(-900)
+    shot('26d-settings-end')
+    key('ctrl', '1')
+    shot('26e-light-of-the-site', 2)
+    key('ctrl', 'l')
+    shot('26f-line-of-the-site')
+    pyautogui.click(600, 500)
+    pyautogui.rightClick(600, 500)
+    shot('27-page-menu')
+    pyautogui.move(30, 60)
+    shot('27a-page-menu-hovered', .5)
+    key('esc')
+    # The picture of the whole page: the fifth row of the menu.
+    pyautogui.rightClick(600, 250)
+    time.sleep(1)
+    pyautogui.click(660, 413)
+    shot('27aa-page-shot-taken', 4)
+    for file in glob.glob(os.path.expanduser('~/Downloads/*.png')):
+        print('Page shot', ascii(os.path.basename(file)), os.path.getsize(file), flush=True)
+    pyautogui.doubleClick(200, 400)
+    pyautogui.rightClick(200, 400)
+    shot('27b-selection-menu')
+    key('esc')
+    pyautogui.rightClick(110, 22)
+    shot('27c-tab-menu')
+    key('esc')
+    # Ads. The lists have rules for sites with a name, not for bare addresses.
+    named = f'zentrix.localhost:{server.server_port}'
+    key('ctrl', 't')
+    time.sleep(1)
+    pyautogui.write(f'{named}/ads', interval=.02)
+    key('enter')
+    shot('28-ads-page', 5)
+    pyautogui.press('tab')
+    pyautogui.press('space')
+    shot('28a-ads-page-clicked', 2)
+    key('ctrl', 'l')
+    shot('28b-shield')
+    click_shield()
+    shot('28c-allowed-on-this-site', 6)
+    key('ctrl', 'l')
+    shot('28d-shield-off')
+    click_shield()
+    time.sleep(3)
+    for name, address in (('29-youtube', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'),
+                          ('29a-search', 'https://www.google.com/search?q=buy+laptop&hl=en'),
+                          ('29b-news', 'https://www.dailymail.co.uk/')):
+        key('ctrl', 'l')
+        pyautogui.write(address, interval=.01)
+        key('enter')
+        shot(name, 14)
+    key('ctrl', 'w')
+    # Extensions right of the tabs.
+    strip = (500, 0, 1000, 44)
+    shot('30-extensions')
+    spot = find_color((255, 0, 255), strip)
+    if spot:
+        pyautogui.click(*spot)
+        shot('30a-extension-window', 2)
+        key('esc')
+        pyautogui.rightClick(*spot)
+        shot('30b-extension-menu')
+        key('esc')
+    start(f'http://{site}/busy')
+    time.sleep(2)
+    key('ctrl', '1')
+    play()
+    key('ctrl', 'l')
+    pyautogui.write('bus', interval=.1)
+    shot('32-open-tab-found', 2)
+    key('esc')
+    # A second room with two pages, and back. The line folds first.
+    time.sleep(1)
+    ring('right')
+    shot('35-menu-with-rooms')
+    # The items lie on a circle around the ring.
+    pyautogui.click(RING[0] + 213, RING[1] + 197)
+    shot('35a-rooms')
+    key('esc')
+    key('esc')
+    time.sleep(1)
+    ring('right')
+    time.sleep(1)
+    for step in range(4):
+        key('down')
+    key('enter')
+    time.sleep(.6)
+    shot('35c-rooms-from-keyboard', .4)
+    key('down')
+    key('enter')
+    time.sleep(.5)
+    pyautogui.write('Games', interval=.05)
+    shot('35d-room-name', .4)
+    key('enter')
+    shot('35e-new-room', 2)
+    pyautogui.write(f'{site}/3', interval=.02)
+    key('enter')
+    time.sleep(2)
+    key('ctrl', 't')
+    pyautogui.write(f'{site}/2', interval=.02)
+    key('enter')
+    shot('35f-room-with-tabs', 2)
+    pyautogui.click(180, 22, button='right')
+    shot('35g-move-to-room')
+    key('esc')
+    burst('35h-switch', lambda: key('ctrl', 'shift', '1'))
+    shot('35i-first-room', 2)
+    key('ctrl', 'shift', '2')
+    shot('35j-second-room', 2)
+    # Music goes on in the other room, the menu has its buttons.
+    key('ctrl', 't')
+    pyautogui.write(f'{site}/song', interval=.02)
+    key('enter')
+    time.sleep(2)
+    pyautogui.click(600, 500)
+    time.sleep(1)
+    key('ctrl', 'shift', '1')
+    time.sleep(2)
+    ring('right')
+    shot('36-player', 1.5)
+    key('esc')
+    time.sleep(1)
+    ring('middle')
+    time.sleep(1)
+    ring('right')
+    shot('36a-player-paused', 1.5)
+    key('esc')
+    time.sleep(1)
+    # A video with sound goes on in a small window when its tab is left.
+    key('ctrl', 't')
+    pyautogui.write(f'{site}/film', interval=.02)
+    key('enter')
+    time.sleep(2)
+    pyautogui.click(600, 600)
+    shot('37-film', 10)
+    key('ctrl', '1')
+    shot('37a-film-in-small-window', 3)
+    key('ctrl', '9')
+    shot('37b-film-back', 3)
+    key('ctrl', 'w')
+    time.sleep(1)
+    # Puts three tabs to sleep.
+    key('ctrl', 'l')
+    pyautogui.write('chrome://discards', interval=.02)
+    key('enter')
+    time.sleep(3)
+    # Finding the link scrolls the wide table to it.
+    key('ctrl', 'f')
+    pyautogui.write('[Proactive', interval=.02)
+    time.sleep(1)
+    key('esc')
+    for row in range(1, 4):
+        pyautogui.click(971, 215 + 75 * row)
+        time.sleep(2)
+    shot('25-sleeping-tabs', 2)
+    key('ctrl', '2')
+    shot('25a-tab-awake', 2)
+    for number in range(30):
+        key('ctrl', 't')
+    shot('22-many-tabs', 3)
+    # A new tab keeps its ring in full screen.
+    key('f11')
+    shot('23-full-screen-new-tab', 2)
+    key('ctrl', '2')
+    pyautogui.moveTo(700, 500)
+    shot('23a-full-screen-page', 2)
+    pyautogui.moveTo(700, 0)
+    shot('23b-full-screen-with-tabs', 1)
+    pyautogui.moveTo(700, 500)
+    shot('23c-full-screen-tabs-left', 1)
+    key('ctrl', 'l')
+    shot('23d-full-screen-line', 1)
+    key('esc')
+    shot('23e-full-screen-line-closed', 1)
+    # A page takes the screen while the tabs are out: they have to go.
+    key('ctrl', 'l')
+    pyautogui.write(f'{site}/whole', interval=.02)
+    key('enter')
+    time.sleep(2)
+    pyautogui.moveTo(700, 0)
+    time.sleep(1)
+    pyautogui.click(700, 60)
+    pyautogui.moveTo(700, 0)
+    shot('23ea-page-has-the-screen', 5)
+    key('esc')
+    shot('23eb-back-in-full-screen', 2)
+    # The middle one of the three window buttons leads out.
+    pyautogui.moveTo(700, 0)
+    time.sleep(1)
+    pyautogui.click(pyautogui.size().width - 70, 14)
+    shot('23f-after-full-screen', 2)
+    # Closing the window has to end the browser, and both rooms come back.
+    key('ctrl', 'shift', 'w')
+    time.sleep(6)
+    running = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq chrome.exe'],
+                             capture_output=True, text=True).stdout
+    print('Ended after closing:', 'chrome.exe' not in running, flush=True)
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+    start()
+    shot('35k-rooms-after-restart', 8)
+    key('ctrl', 'shift', '2')
+    shot('35l-second-room-after-restart', 3)
+    running = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq chrome.exe'],
+                             capture_output=True, text=True).stdout
+    print('Still running:', 'chrome.exe' in running, flush=True)
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+    # A screen with larger letters, and a private window.
+    subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-large"}',
+                      '--no-first-run', '--no-default-browser-check', '--lang=ru',
+                      '--force-prefers-no-reduced-motion', '--force-device-scale-factor=1.5',
+                      '--start-maximized', f'http://{site}/1', *sys.argv[3:]],
+                     stdout=log, stderr=log)
+    shot('33-large', 8)
+    key('ctrl', 'l')
+    shot('33a-large-line')
+    key('esc')
+    pyautogui.click(39, 33, button='right')
+    shot('33b-large-menu')
+    key('esc')
+    key('ctrl', 't')
+    shot('33c-large-new-tab', 2)
+    key('ctrl', 'shift', 'n')
+    shot('34-private', 3)
+    pyautogui.write(f'{site}/2', interval=.02)
+    key('enter')
+    time.sleep(2)
+    key('ctrl', 'l')
+    shot('34a-private-line')
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+    if INSTALLER.exists():
+        try:
+            install(site)
+        except Exception as error:  # The other pictures are worth keeping.
+            print('The installer scenes failed:', repr(error), flush=True)
+    if 'chrome.exe' not in running:
+        raise SystemExit('The browser crashed')
+
+
+SITES = ('https://www.independent.co.uk/', 'https://www.dailymail.com/ushome/index.html',
+         'https://www.dailymail.co.uk/', 'https://www.dailymail.com/ushome/index.html',
+         'http://cnn.com/', 'https://www.theguardian.com/', 'https://www.mirror.co.uk/',
+         'https://www.gismeteo.ru/', 'https://sinoptik.ua/')
+
+
+def look_at_sites():
+    """Real sites with ads, and every address that they still load."""
+    for number, address in enumerate(SITES):
+        name = address.split('/')[2]
+        net = FOLDER.parent / f'net-{number}.json'
+        subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-sites"}',
+                          '--no-first-run', '--no-default-browser-check', '--lang=ru',
+                          '--start-maximized', f'--log-net-log={net}', address],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shot(f'50-site-{number}-{name}', 14 if number else 25)
+        pyautogui.moveTo(500, 400)
+        for _ in range(3):
+            pyautogui.scroll(-900)
+            time.sleep(1.5)
+        shot(f'50-site-{number}-{name}-lower', 3)
+        subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+        time.sleep(1.5)
+        found = dict.fromkeys(re.findall(r'"url":"(https?://[^"]{1,170})',
+                                         net.read_text(errors='replace')))
+        hosts = {}
+        for url in found:
+            hosts.setdefault(url.split('/')[2], []).append(url)
+        print('SITE', name, len(found), flush=True)
+        for host, urls in sorted(hosts.items()):
+            print('  HOST', host, len(urls), *urls[:6 if name.split('.')[-3 if name.endswith('.uk') else -2] in host else 2], flush=True)
+
+
+def look_into_site(address):
+    """What asks for ads on a site: the frames and scripts, through DevTools."""
+    import urllib.request
+    import websocket
+    subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-into"}',
+                      '--no-first-run', '--no-default-browser-check', '--start-maximized',
+                      '--remote-debugging-port=9333', '--remote-allow-origins=*', 'about:blank'],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # The lists of a new profile need some seconds.
+    time.sleep(25)
+    pages = json.load(urllib.request.urlopen('http://127.0.0.1:9333/json'))
+    page = next(p for p in pages if p['type'] == 'page')
+    link = websocket.create_connection(page['webSocketDebuggerUrl'], timeout=1)
+    count = 0
+
+    def send(method, session=None, **params):
+        nonlocal count
+        count += 1
+        message = {'id': count, 'method': method, 'params': params}
+        if session:
+            message['sessionId'] = session
+        link.send(json.dumps(message))
+        return count
+
+    def enable(session=None):
+        for method in ('Network.enable', 'Page.enable', 'Runtime.enable'):
+            send(method, session)
+        send('Target.setAutoAttach', session, autoAttach=True, waitForDebuggerOnStart=False, flatten=True)
+
+    enable()
+    send('Page.navigate', url=address)
+    frames, kinds, shown, asked = {}, {}, {}, None
+    end = time.monotonic() + 45
+    while time.monotonic() < end:
+        if not asked and time.monotonic() > end - 20:
+            asked = send('Runtime.evaluate', awaitPromise=True, returnByValue=True, expression="""
+(async () => {
+  const load = (doc) => new Promise(done => { const s = doc.createElement('script');
+    s.src = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js?' + Math.random();
+    s.onload = () => done('LOADED'); s.onerror = () => done('blocked'); doc.head.append(s); });
+  const frame = (set) => { const f = document.createElement('iframe'); set(f); document.body.append(f); return f; };
+  const plain = frame(() => {});
+  const out = {url: location.href, main: await load(document), blank: await load(plain.contentDocument)};
+  const list = [...document.querySelectorAll('iframe')].slice(0, 40).map(f =>
+    [f.src.slice(0, 90), !!f.srcdoc, f.sandbox.value.slice(0, 40), f.id].join(' | '));
+  return JSON.stringify({...out, list}, null, 1);
+})()""")
+        try:
+            event = json.loads(link.recv())
+        except websocket.WebSocketTimeoutException:
+            continue
+        if event.get('id') == asked and asked:
+            print('ASKED', json.dumps(event.get('result', event), ensure_ascii=False).replace('\\n', '\n'), flush=True)
+        method, params, session = event.get('method'), event.get('params', {}), event.get('sessionId')
+        if method == 'Target.attachedToTarget':
+            kinds[params['sessionId']] = params['targetInfo']['type']
+            enable(params['sessionId'])
+        elif method == 'Page.frameNavigated':
+            frame = params['frame']
+            frames[frame['id']] = f"{frame['url'][:100]} origin {frame.get('securityOrigin', '')[:50]} parent {frame.get('parentId', '')[:6]}"
+        elif method == 'Page.frameAttached':
+            frames.setdefault(params['frameId'], f"NEW parent {params['parentFrameId'][:6]}")
+        elif method == 'Network.requestWillBeSent':
+            url = params['request']['url']
+            host = url.split('/')[2] if '//' in url else url[:40]
+            if re.search('doubleclick|pubmatic|amazon-ads|criteo|syndication|adnxs|rubicon|html-load|permutive', host):
+                calls = params['initiator'].get('stack', {}).get('callFrames', [])
+                shown[(params.get('frameId'), host)] = shown.get((params.get('frameId'), host), 0) + 1
+                if shown[(params.get('frameId'), host)] == 1:
+                    print('REQUEST', params.get('type'), url[:120], '\n    kind', kinds.get(session, 'page'),
+                          'document', params['documentURL'][:90], '\n    frame', (params.get('frameId') or '')[:6],
+                          frames.get(params.get('frameId')), '\n    from', params['initiator']['type'],
+                          [c['url'][:110] for c in calls[:2]], flush=True)
+    for key, value in frames.items():
+        print('FRAME', key[:6], value, flush=True)
+    link.close()
+    shot('51-into-site', 1)
+
+
+def look_at_keys():
+    """Where the line goes in full screen, and who has the keyboard on the page of the first launch."""
+    page = FOLDER / 'keys.html'
+    page.write_text("""<!doctype html><title>Keys</title><body style="font:20px sans-serif"><script>
+onkeydown = e => document.body.append(`${e.key} ${e.code} ctrl ${e.ctrlKey} in ${innerHeight}`,
+                                      document.createElement('br'));
+onblur = () => document.body.append('blur', document.createElement('br'));
+onfocus = () => document.body.append('focus', document.createElement('br'));
+</script>""", encoding='utf-8')
+    key = pyautogui.hotkey
+    subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-keys"}', '--no-first-run',
+                      '--no-default-browser-check', '--lang=ru', '--start-maximized', page.as_uri()])
+    time.sleep(12)
+    pyautogui.click(600, 600)
+    key('f11')
+    shot('70-full-screen', 3)
+    burst('70a-ctrl-l', lambda: key('ctrl', 'l'), 10)
+    shot('70b-ctrl-l', 1)
+    pyautogui.write('abc', interval=.05)
+    shot('70c-typed', 1)
+    key('esc')
+    key('esc')
+    shot('70d-escaped', 1)
+    key('alt', 'd')
+    shot('70e-alt-d', 1)
+    key('esc')
+    time.sleep(1)
+    pyautogui.moveTo(700, 0)
+    time.sleep(1.5)
+    key('ctrl', 'l')
+    shot('70f-ctrl-l-with-tabs', 1)
+    key('esc')
+    pyautogui.moveTo(700, 600)
+    key('f11')
+    time.sleep(2)
+    key('ctrl', 't')
+    time.sleep(1)
+    pyautogui.write('chrome://zentrix/start', interval=.02)
+    key('enter')
+    shot('71-first-launch', 5)
+    pyautogui.press('tab')
+    shot('71a-tab', 1)
+    pyautogui.write('q', interval=.05)
+    shot('71b-typed', 1)
+    key('ctrl', 't')
+    time.sleep(1)
+    pyautogui.write('chrome://histograms/Browser.Shortcuts.TriggeredCommandId', interval=.02)
+    key('enter')
+    shot('72-commands', 4)
+    subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+
+
+def look_again():
+    """What the long run could not show: rooms, the way out, a film in its small window."""
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    site = f'127.0.0.1:{server.server_port}'
+    profile = FOLDER.parent / 'look-again'
+    log = (FOLDER / 'browser.log').open('wb')
+    (FOLDER / 'film.html').write_bytes(FILM)
+    key = pyautogui.hotkey
+
+    def start(*pages):
+        subprocess.Popen([str(CHROME), f'--user-data-dir={profile}', '--no-first-run',
+                          '--no-default-browser-check', '--lang=ru', '--enable-logging=stderr',
+                          '--force-prefers-no-reduced-motion', '--start-maximized', *pages],
+                         stdout=log, stderr=log)
+
+    def open_page(address):
+        key('ctrl', 't')
+        time.sleep(1)
+        pyautogui.write(address, interval=.02)
+        key('enter')
+        time.sleep(2)
+
+    def ring(button='right', wait=1.5):
+        time.sleep(1)
+        pyautogui.click(*RING, button=button)
+        time.sleep(wait)
+
+    def leave(name):
+        key('ctrl', 'shift', 'w')
+        wait_for(f'{name}: the browser ends', lambda: not is_running('chrome.exe'), 20)
+        state = json.loads((profile / 'Default' / 'Preferences').read_text(encoding='utf-8'))
+        print(f'{name}: exit type', state.get('profile', {}).get('exit_type'), 'crash reports',
+              [p.name for p in profile.glob('Crashpad/reports/*')], flush=True)
+        subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+
+    start(f'http://{site}/0')
+    time.sleep(12)
+    open_page(f'{site}/1')
+    leave('Without rooms')
+    start(f'http://{site}/2')
+    shot('60-second-start', 6)
+    open_page(f'{site}/3')
+    ring()
+    shot('61-menu', 0)
+    # Its fourth item.
+    pyautogui.click(RING[0] + 213, RING[1] + 197)
+    shot('61a-rooms', 1.5)
+    key('down')
+    key('down')
+    key('enter')
+    time.sleep(1)
+    pyautogui.write('Games', interval=.05)
+    shot('61b-name', .5)
+    key('enter')
+    shot('61c-new-room', 3)
+    open_page(f'{site}/4')
+    open_page(f'{site}/song')
+    pyautogui.click(600, 500)
+    shot('61d-second-room', 2)
+    key('ctrl', 'shift', '1')
+    shot('61e-first-room', 3)
+    ring()
+    shot('62-player', 0)
+    key('esc')
+    ring('middle')
+    ring()
+    shot('62a-player-paused', 0)
+    pyautogui.click(RING[0] + 213, RING[1] + 197)
+    shot('62b-rooms', 1.5)
+    key('esc')
+    time.sleep(1)
+    pyautogui.click(180, 22, button='right')
+    shot('62c-tab-menu', 1.5)
+    key('esc')
+    time.sleep(1)
+    open_page((FOLDER / 'film.html').as_uri())
+    pyautogui.click(600, 600)
+    shot('63-film', 10)
+    key('ctrl', '1')
+    shot('63a-film-in-small-window', 4)
+    key('ctrl', '9')
+    shot('63b-film-back', 3)
+    leave('With rooms')
+    start()
+    shot('64-after-restart', 8)
+    key('ctrl', 'shift', '1')
+    shot('64a-first-room', 3)
+    key('ctrl', 'shift', '2')
+    shot('64b-second-room', 3)
+    leave('After restart')
+    print((FOLDER / 'browser.log').read_text(errors='replace')[-6000:], flush=True)
+
+
+try:
+    if '--again' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_again()
+    elif '--keys' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_at_keys()
+    elif '--into-site' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        subprocess.run([sys.executable, '-m', 'pip', 'install', '--quiet', 'websocket-client==1.8.0'])
+        look_into_site('https://www.dailymail.com/ushome/index.html')
+    elif '--sites-only' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_at_sites()
+    else:
+        main()
+finally:
+    print_pictures()

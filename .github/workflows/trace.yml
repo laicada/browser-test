@@ -19,9 +19,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { kind: old, run: '52900766542', probe: '' }
-          - { kind: new, run: '52938963901', probe: '' }
-          - { kind: none, run: '52900766542', probe: 'only' }
+          - { kind: before, run: '52900766542', script: look_before }
+          - { kind: old, run: '52900766542', script: look }
+          - { kind: new, run: '52938963901', script: look }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -45,12 +45,7 @@ jobs:
           python -m pip install --quiet --disable-pip-version-check pyautogui==0.9.54 pillow
           python -m pip list
           "Image $env:ImageVersion"
-          if ('${{ matrix.probe }}') {
-            # Whether a picture can be taken at all, without any browser.
-            Start-Process python -ArgumentList "scripts/probe.py" -RedirectStandardOutput D:/out.txt -RedirectStandardError D:/err.txt -WindowStyle Hidden
-          } else {
-            Start-Process python -ArgumentList "scripts/look.py D:/dist/Chrome-bin/chrome.exe D:/look --again" -RedirectStandardOutput D:/out.txt -RedirectStandardError D:/err.txt -WindowStyle Hidden
-          }
+          Start-Process python -ArgumentList "scripts/${{ matrix.script }}.py D:/dist/Chrome-bin/chrome.exe D:/look --again" -RedirectStandardOutput D:/out.txt -RedirectStandardError D:/err.txt -WindowStyle Hidden
       - id: s1
         shell: pwsh
         run: |
@@ -91,6 +86,14 @@ jobs:
           "at=$("$line" -replace '[^\w.-]+', '_')" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: 'trace-${{ matrix.kind }}-05-${{ steps.s5.outputs.at }}', path: D:/err.txt, retention-days: 1 }
+      - name: See from outside
+        timeout-minutes: 1
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Get-Process | Where-Object { $_.MainWindowTitle -or $_.Name -in 'chrome', 'python', 'dwm' } | Format-Table Id, Name, CPU, WorkingSet64, Responding, MainWindowTitle
+          Get-ChildItem D:/look | Format-Table Name, Length, LastWriteTime
+          python scripts/probe.py
       - name: Stop
         shell: pwsh
         run: Stop-Process -Force -Name python, chrome -ErrorAction SilentlyContinue
