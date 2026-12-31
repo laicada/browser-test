@@ -14143,7 +14143,7 @@ index 0000000..93680af
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MEMORY_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.cc b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
 new file mode 100644
-index 0000000..66078db
+index 0000000..8012fe5
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
 @@ -0,0 +1,989 @@
@@ -14768,9 +14768,9 @@ index 0000000..66078db
 +      return 90 + step * ((count - 1) / 2.f - item);
 +    }
 +    // Around the middle of the quarter that is in the window.
-+    constexpr float kFirst = 7;
-+    constexpr float kLast = 74;
-+    constexpr float kMaxStep = 17;
++    constexpr float kFirst = 3;
++    constexpr float kLast = 76;
++    constexpr float kMaxStep = 18;
 +    const float half =
 +        std::min(kLast - kFirst, kMaxStep * (count - 1)) / 2;
 +    const float first = (kFirst + kLast) / 2 - half;
@@ -14779,7 +14779,7 @@ index 0000000..66078db
 +    // With even steps along the arc the lowest names, which lie side by side,
 +    // look crowded, and with rows of the same height the upper ones do. This is
 +    // in between.
-+    constexpr float kRows = .3f;
++    constexpr float kRows = .2f;
 +    constexpr float kDegree = std::numbers::pi_v<float> / 180;
 +    const float top = std::sin(first * kDegree);
 +    const float bottom = std::sin(last * kDegree);
