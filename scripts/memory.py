@@ -17,6 +17,7 @@ import websocket
 
 CHROME, FOLDER, KIND, OPTIONS = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4:]
 PORT = 9333
+sys.stdout.reconfigure(encoding='utf-8')
 MB = 1 << 20
 
 # The same in every run: many elements, some script data, a picture on a canvas.
@@ -143,6 +144,10 @@ def first_launches():
 
 def put_to_sleep():
     """The memory part of the settings: what it says and what its button does."""
+    # A new profile has no ad rules for the pages it starts with.
+    start('about:blank')
+    time.sleep(20)
+    stop()
     start(*SITES)
     time.sleep(75)
     with urllib.request.urlopen(urllib.request.Request(
