@@ -14143,10 +14143,10 @@ index 0000000..93680af
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MEMORY_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.cc b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
 new file mode 100644
-index 0000000..8012fe5
+index 0000000..4b3b0a8
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
-@@ -0,0 +1,989 @@
+@@ -0,0 +1,1008 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14225,6 +14225,13 @@ index 0000000..8012fe5
 +constexpr int kNameFieldWidth = 150;
 +constexpr int kNameFieldBelowWidth = 116;
 +constexpr int kNameFieldHeight = 28;
++// The player in the corner, from the middle of the ring.
++constexpr int kPlayerX = 26;
++constexpr int kPlayerY = 48;
++// Where its title and its buttons end.
++constexpr int kPlayerTitleEnd = 162;
++constexpr int kPlayerButtonsTop = 186;
++constexpr int kPlayerButtonsEnd = 152;
 +
 +constexpr base::TimeDelta kOpenTime = base::Milliseconds(620);
 +constexpr base::TimeDelta kCloseTime = base::Milliseconds(220);
@@ -14575,7 +14582,7 @@ index 0000000..8012fe5
 +                                               : u"Zentrix menu");
 +    AddMainItems();
 +    if (std::unique_ptr<views::View> player =
-+            CreatePlayer(profile, palette, dismiss_)) {
++            CreatePlayer(profile, palette, player_shape(), dismiss_)) {
 +      player->SetPaintToLayer();
 +      player->layer()->SetFillsBoundsOpaquely(false);
 +      player_ = AddChildView(std::move(player));
@@ -14617,9 +14624,17 @@ index 0000000..8012fe5
 +    for (size_t i = 0; i < items_.size(); ++i) {
 +      const gfx::Vector2dF way = GetWay(i);
 +      if (!shape_.labels_below) {
-+        items_[i]->SetMaxLabelWidth(std::min<int>(
-+            kMaxLabelWidth, shape_.center.x() + way.x() - kItemSize / 2 -
-+                                kItemLabelGap - kLabelEdgeGap));
++        // From the edge of the window, or from the player.
++        float start = -shape_.center.x() + kLabelEdgeGap;
++        const float row = way.y() - kPlayerY;
++        if (player_ && player_->GetVisible() && row > 0 &&
++            row < GetPlayerSize(player_shape()).height()) {
++          start = kPlayerX + (row < kPlayerButtonsTop ? kPlayerTitleEnd
++                                                      : kPlayerButtonsEnd);
++        }
++        items_[i]->SetMaxLabelWidth(
++            std::min<int>(kMaxLabelWidth, way.x() - kItemSize / 2 -
++                                              kItemLabelGap - start));
 +      }
 +      const gfx::Point middle = items_[i]->GetCircleCenter();
 +      items_[i]->SetBoundsRect(gfx::Rect(
@@ -14628,12 +14643,12 @@ index 0000000..8012fe5
 +          items_[i]->GetWantedSize()));
 +    }
 +    if (player_) {
-+      const gfx::Size size = GetPlayerSize();
-+      // Above the big ring, or between the small one and the items.
-+      gfx::Point place(shape_.center.x() + 26, shape_.center.y() + 40);
++      const gfx::Size size = GetPlayerSize(player_shape());
++      gfx::Point place(shape_.center.x() + kPlayerX,
++                       shape_.center.y() + kPlayerY);
 +      if (shape_.labels_below) {
 +        place = gfx::Point(shape_.center.x() - size.width() / 2,
-+                           shape_.center.y() - shape_.ring_size / 2 - 40 -
++                           shape_.center.y() - shape_.ring_size / 2 - 22 -
 +                               size.height());
 +      }
 +      player_->SetBoundsRect(gfx::Rect(place, size));
@@ -14758,6 +14773,10 @@ index 0000000..8012fe5
 +  }
 +
 + private:
++  PlayerShape player_shape() const {
++    return shape_.labels_below ? PlayerShape::kWide : PlayerShape::kTall;
++  }
++
 +  enum class Page { kMain, kRooms, kRoom };
 +
 +  // In degrees clockwise from the right.
@@ -16889,10 +16908,10 @@ index 0000000..dd4fd25
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_OVERLAY_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_paint.cc b/chrome/browser/ui/views/zentrix/zentrix_paint.cc
 new file mode 100644
-index 0000000..c5f413b
+index 0000000..0e63492
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_paint.cc
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,135 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16906,6 +16925,8 @@ index 0000000..c5f413b
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
 +#include "components/prefs/pref_service.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkPathBuilder.h"
 +#include "third_party/skia/include/core/SkRRect.h"
 +#include "ui/gfx/animation/animation.h"
 +#include "ui/gfx/canvas.h"
@@ -16995,13 +17016,43 @@ index 0000000..c5f413b
 +  canvas->sk_canvas()->drawRRect(middle, stroke);
 +}
 +
++void PaintArc(gfx::Canvas* canvas,
++              const gfx::PointF& center,
++              float radius,
++              float width,
++              float part,
++              float glow,
++              const Palette& palette) {
++  const SkPath arc =
++      SkPathBuilder()
++          .addArc(SkRect::MakeLTRB(center.x() - radius, center.y() - radius,
++                                   center.x() + radius, center.y() + radius),
++                  -90, 360 * std::clamp(part, 0.f, .9999f))
++          .detach();
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setStyle(cc::PaintFlags::kStroke_Style);
++  flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
++  flags.setStrokeWidth(width);
++  glow *= GetGlowPower();
++  if (glow >= .5f) {
++    cc::PaintFlags light = flags;
++    light.setStrokeWidth(2 * width);
++    light.setColor(SkColors::kBlack);
++    light.setLooper(GlowLooper(glow / 2, palette.glow, .75f));
++    canvas->sk_canvas()->drawPath(arc, light);
++  }
++  flags.setColor(palette.edge);
++  canvas->sk_canvas()->drawPath(arc, flags);
++}
++
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_paint.h b/chrome/browser/ui/views/zentrix/zentrix_paint.h
 new file mode 100644
-index 0000000..f36acaf
+index 0000000..b5c8546
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_paint.h
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,47 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17010,6 +17061,7 @@ index 0000000..f36acaf
 +#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_PAINT_H_
 +
 +#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
++#include "ui/gfx/geometry/point_f.h"
 +#include "ui/gfx/geometry/rect_f.h"
 +
 +namespace gfx {
@@ -17034,6 +17086,16 @@ index 0000000..f36acaf
 +               float edge_opacity,
 +               const Palette& palette,
 +               float glow_opacity = 1.f);
++
++// Paints a glowing part of a circle, clockwise from the top. `part` is from 0
++// to 1.
++void PaintArc(gfx::Canvas* canvas,
++              const gfx::PointF& center,
++              float radius,
++              float width,
++              float part,
++              float glow,
++              const Palette& palette);
 +
 +}  // namespace zentrix
 +
@@ -17371,28 +17433,31 @@ index 0000000..8b06d61
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_PINNED_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_player.cc b/chrome/browser/ui/views/zentrix/zentrix_player.cc
 new file mode 100644
-index 0000000..470f909
+index 0000000..b9fb1d7
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_player.cc
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,686 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/ui/views/zentrix/zentrix_player.h"
 +
-+
 +#include <algorithm>
++#include <cmath>
++#include <numbers>
 +#include <optional>
 +#include <string>
 +#include <utility>
 +#include <vector>
 +
-+
 +#include "base/functional/bind.h"
 +#include "base/memory/raw_ptr.h"
 +#include "base/memory/weak_ptr.h"
 +#include "base/no_destructor.h"
++#include "base/containers/flat_map.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
 +#include "base/strings/string_util.h"
 +#include "base/time/time.h"
 +#include "base/timer/timer.h"
@@ -17402,11 +17467,19 @@ index 0000000..470f909
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_paint.h"
++#include "components/favicon/content/content_favicon_driver.h"
 +#include "content/public/browser/media_session.h"
 +#include "content/public/browser/web_contents.h"
 +#include "content/public/browser/web_contents_delegate.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "services/media_session/public/cpp/media_image.h"
++#include "services/media_session/public/cpp/media_image_manager.h"
 +#include "services/media_session/public/cpp/media_metadata.h"
++#include "services/media_session/public/cpp/media_position.h"
 +#include "services/media_session/public/mojom/media_session.mojom.h"
++#include "skia/ext/image_operations.h"
++#include "third_party/skia/include/core/SkBitmap.h"
 +#include "third_party/skia/include/core/SkPath.h"
 +#include "third_party/skia/include/utils/SkParsePath.h"
 +#include "ui/base/cursor/cursor.h"
@@ -17414,10 +17487,16 @@ index 0000000..470f909
 +#include "ui/base/metadata/metadata_header_macros.h"
 +#include "ui/base/metadata/metadata_impl_macros.h"
 +#include "ui/gfx/canvas.h"
++#include "ui/gfx/color_utils.h"
 +#include "ui/gfx/font_list.h"
++#include "ui/gfx/geometry/point_f.h"
 +#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/rect_f.h"
 +#include "ui/gfx/geometry/size.h"
 +#include "ui/gfx/geometry/vector2d.h"
++#include "ui/gfx/geometry/vector2d_f.h"
++#include "ui/gfx/image/image.h"
++#include "ui/gfx/image/image_skia.h"
 +#include "ui/gfx/scoped_canvas.h"
 +#include "ui/gfx/text_elider.h"
 +#include "ui/views/accessibility/view_accessibility.h"
@@ -17432,10 +17511,56 @@ index 0000000..470f909
 +using media_session::mojom::MediaSessionAction;
 +using media_session::mojom::MediaSessionInfo;
 +
-+constexpr int kWidth = 150;
-+constexpr int kTextHeight = 40;
 +constexpr int kButtonSize = 34;
-+constexpr int kButtonGap = 12;
++// The one in the middle has a ring, and room for its glow.
++constexpr int kPauseSize = 58;
++constexpr int kPauseRing = 38;
++// From its middle to the middle of the buttons beside it.
++constexpr int kButtonDistance = 46;
++constexpr float kTrackWidth = 3;
++constexpr float kTrackGlow = 14;
++constexpr float kDotRadius = 5;
++// How far from the line of the ring it still takes a click.
++constexpr float kTrackReach = 11;
++
++struct Measures {
++  gfx::Size size;
++  gfx::PointF cover;
++  int cover_radius;
++  int track_radius;
++  // The title, and the time under it.
++  gfx::Rect title;
++  gfx::Rect time;
++  int text_align;
++  gfx::Point pause;
++};
++
++Measures GetMeasures(PlayerShape shape) {
++  if (shape == PlayerShape::kWide) {
++    return {gfx::Size(272, 118), gfx::PointF(56, 59), 33, 43,
++            gfx::Rect(116, 14, 150, 22), gfx::Rect(116, 36, 150, 18),
++            gfx::Canvas::TEXT_ALIGN_LEFT, gfx::Point(179, 83)};
++  }
++  return {gfx::Size(170, 240), gfx::PointF(85, 72), 47, 59,
++          gfx::Rect(8, 148, 154, 22), gfx::Rect(8, 169, 154, 18),
++          gfx::Canvas::TEXT_ALIGN_CENTER, gfx::Point(85, 209)};
++}
++
++// 1:22, or 1:02:03.
++std::u16string FormatTime(base::TimeDelta time) {
++  const int64_t seconds = std::max<int64_t>(0, time.InSeconds());
++  const auto two = [](int64_t number) {
++    return base::StrCat({number < 10 ? u"0" : u"",
++                         base::NumberToString16(number)});
++  };
++  const int64_t hours = seconds / 3600;
++  const int64_t minutes = seconds / 60 % 60;
++  return hours > 0 ? base::StrCat({base::NumberToString16(hours), u":",
++                                   two(minutes), u":", two(seconds % 60)})
++                   : base::StrCat({base::NumberToString16(minutes), u":",
++                                   two(seconds % 60)});
++}
++
 +constexpr base::TimeDelta kRefresh = base::Milliseconds(500);
 +
 +constexpr char kPreviousIcon[] = "M5 4v10M14 4l-7 5l7 5z";
@@ -17514,8 +17639,10 @@ index 0000000..470f909
 +  METADATA_HEADER(IconButton, views::Button)
 +
 + public:
-+  IconButton(const Palette& palette, PressedCallback pressed)
-+      : views::Button(std::move(pressed)), palette_(palette) {
++  IconButton(const Palette& palette, bool has_ring, PressedCallback pressed)
++      : views::Button(std::move(pressed)),
++        palette_(palette),
++        has_ring_(has_ring) {
 +    SetFocusBehavior(FocusBehavior::ALWAYS);
 +    views::FocusRing::Remove(this);
 +  }
@@ -17531,6 +17658,12 @@ index 0000000..470f909
 +  void PaintButtonContents(gfx::Canvas* canvas) override {
 +    const bool lit = GetState() == STATE_HOVERED ||
 +                     GetState() == STATE_PRESSED || HasFocus();
++    if (has_ring_) {
++      gfx::RectF ring(GetLocalBounds());
++      ring.Inset((kPauseSize - kPauseRing) / 2.f);
++      PaintRing(canvas, ring, lit ? 2.4f : 1.6f, lit ? 16.f : 0.01f, 1.f,
++                palette_);
++    }
 +    gfx::ScopedCanvas scoped(canvas);
 +    canvas->Translate(gfx::Vector2d((width() - 18) / 2, (height() - 18) / 2));
 +    cc::PaintFlags flags;
@@ -17542,6 +17675,9 @@ index 0000000..470f909
 +    flags.setColor(!GetEnabled() ? SkColorSetA(palette_.text, 0x50)
 +                   : lit         ? palette_.edge
 +                                 : palette_.text);
++    canvas->DrawPath(icon_, flags);
++    // The triangles are solid.
++    flags.setStyle(cc::PaintFlags::kFill_Style);
 +    canvas->DrawPath(icon_, flags);
 +  }
 +
@@ -17561,25 +17697,31 @@ index 0000000..470f909
 +
 + private:
 +  const Palette palette_;
++  const bool has_ring_;
 +  SkPath icon_;
 +};
 +
 +BEGIN_METADATA(IconButton)
 +END_METADATA
 +
-+class PlayerView : public views::Button {
++class PlayerView : public views::Button,
++                   public media_session::mojom::MediaSessionObserver {
 +  METADATA_HEADER(PlayerView, views::Button)
 +
 + public:
 +  PlayerView(Profile* profile,
 +             const Palette& palette,
++             PlayerShape shape,
 +             base::RepeatingClosure leave)
 +      : views::Button(base::BindRepeating(&PlayerView::OpenTab,
 +                                          base::Unretained(this))),
 +        profile_(profile),
 +        palette_(palette),
++        measures_(GetMeasures(shape)),
 +        leave_(std::move(leave)),
-+        title_fonts_(gfx::FontList().DeriveWithSizeDelta(2)) {
++        title_fonts_(gfx::FontList().Derive(2,
++                                            gfx::Font::NORMAL,
++                                            gfx::Font::Weight::SEMIBOLD)) {
 +    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
 +    views::FocusRing::Remove(this);
 +    previous_ = AddButton(base::BindRepeating(
@@ -17587,7 +17729,8 @@ index 0000000..470f909
 +        MediaSessionAction::kPreviousTrack));
 +    previous_->SetIcon(kPreviousIcon, IsRussian() ? u"Назад" : u"Previous");
 +    pause_ = AddButton(base::BindRepeating(&PlayerView::Pause,
-+                                           base::Unretained(this)));
++                                           base::Unretained(this)),
++                       /*has_ring=*/true);
 +    next_ = AddButton(base::BindRepeating(&PlayerView::Act,
 +                                          base::Unretained(this),
 +                                          MediaSessionAction::kNextTrack));
@@ -17599,23 +17742,108 @@ index 0000000..470f909
 +  // views::Button:
 +  void Layout(PassKey) override {
 +    LayoutSuperclass<views::Button>(this);
-+    int x = (width() - 3 * kButtonSize - 2 * kButtonGap) / 2;
-+    for (IconButton* button : {previous_.get(), pause_.get(), next_.get()}) {
-+      button->SetBounds(x, kTextHeight + 4, kButtonSize, kButtonSize);
-+      x += kButtonSize + kButtonGap;
++    const auto place = [this](IconButton* button, int across, int size) {
++      button->SetBounds(measures_.pause.x() + across - size / 2,
++                        measures_.pause.y() - size / 2, size, size);
++    };
++    place(previous_, -kButtonDistance, kButtonSize);
++    place(pause_, 0, kPauseSize);
++    place(next_, kButtonDistance, kButtonSize);
++  }
++
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    if (event.IsOnlyLeftMouseButton() && IsOnTrack(event.location_f())) {
++      dragging_ = true;
++      held_ = GetPartAt(event.location_f());
++      Refresh();
++      return true;
 +    }
++    return views::Button::OnMousePressed(event);
++  }
++
++  bool OnMouseDragged(const ui::MouseEvent& event) override {
++    if (!dragging_) {
++      return views::Button::OnMouseDragged(event);
++    }
++    const double part = GetPartAt(event.location_f());
++    // The end and the beginning lie next to each other: stop there.
++    const double from = held_.value_or(part);
++    held_ = part - from > .5 ? 0 : from - part > .5 ? 1 : part;
++    Refresh();
++    return true;
++  }
++
++  void OnMouseReleased(const ui::MouseEvent& event) override {
++    if (!dragging_) {
++      views::Button::OnMouseReleased(event);
++      return;
++    }
++    dragging_ = false;
++    if (content::WebContents* contents = GetPlaying().contents;
++        contents && held_ && duration_.is_positive()) {
++      content::MediaSession::Get(contents)->SeekTo(duration_ * *held_);
++    }
++    // The page needs a moment to answer.
++    held_until_ = base::TimeTicks::Now() + kSeekTime;
++    Refresh();
++  }
++
++  void OnMouseCaptureLost() override {
++    if (dragging_) {
++      dragging_ = false;
++      held_.reset();
++      Refresh();
++    }
++    views::Button::OnMouseCaptureLost();
++  }
++
++  // media_session::mojom::MediaSessionObserver:
++  void MediaSessionInfoChanged(
++      media_session::mojom::MediaSessionInfoPtr info) override {}
++  void MediaSessionMetadataChanged(
++      const std::optional<media_session::MediaMetadata>& metadata) override {}
++  void MediaSessionActionsChanged(
++      const std::vector<MediaSessionAction>& actions) override {}
++  void MediaSessionPositionChanged(
++      const std::optional<media_session::MediaPosition>& position) override {}
++  void MediaSessionImagesChanged(
++      const base::flat_map<media_session::mojom::MediaSessionImageType,
++                           std::vector<media_session::MediaImage>>& images)
++      override {
++    const auto found =
++        images.find(media_session::mojom::MediaSessionImageType::kArtwork);
++    std::optional<media_session::MediaImage> image;
++    if (found != images.end()) {
++      image = media_session::MediaImageManager(kMinCoverSize, kCoverSize)
++                  .SelectImage(found->second);
++    }
++    if (image == image_) {
++      return;
++    }
++    image_ = image;
++    // What is still on its way belongs to the last track.
++    cover_factory_.InvalidateWeakPtrs();
++    if (!image || !contents_) {
++      cover_ = gfx::ImageSkia();
++      SchedulePaint();
++      return;
++    }
++    content::MediaSession::Get(contents_.get())
++        ->GetMediaImageBitmap(*image, kMinCoverSize, kCoverSize,
++                              base::BindOnce(&PlayerView::OnCover,
++                                             cover_factory_.GetWeakPtr()));
 +  }
 +
 +  void PaintButtonContents(gfx::Canvas* canvas) override {
++    PaintCover(canvas);
++    PaintTrack(canvas);
 +    const bool lit = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
-+    canvas->DrawStringRectWithFlags(
-+        title_, title_fonts_, lit ? palette_.edge : palette_.text,
-+        gfx::Rect(0, 0, width(), kTextHeight / 2),
-+        gfx::Canvas::TEXT_ALIGN_CENTER);
-+    canvas->DrawStringRectWithFlags(
-+        artist_, gfx::FontList(), SkColorSetA(palette_.text, 0xA0),
-+        gfx::Rect(0, kTextHeight / 2, width(), kTextHeight / 2),
-+        gfx::Canvas::TEXT_ALIGN_CENTER);
++    canvas->DrawStringRectWithFlags(title_, title_fonts_,
++                                    lit ? palette_.edge : palette_.text,
++                                    measures_.title, measures_.text_align);
++    canvas->DrawStringRectWithFlags(time_, gfx::FontList(),
++                                    SkColorSetA(palette_.text, 0xA0),
++                                    measures_.time, measures_.text_align);
 +  }
 +
 +  ui::Cursor GetCursor(const ui::MouseEvent& event) override {
@@ -17623,9 +17851,136 @@ index 0000000..470f909
 +  }
 +
 + private:
-+  IconButton* AddButton(PressedCallback pressed) {
-+    return AddChildView(
-+        std::make_unique<IconButton>(palette_, std::move(pressed)));
++  // Pictures come in many sizes, this is enough for sharp ones on any screen.
++  static constexpr int kMinCoverSize = 48;
++  static constexpr int kCoverSize = 256;
++  static constexpr base::TimeDelta kSeekTime = base::Milliseconds(900);
++
++  IconButton* AddButton(PressedCallback pressed, bool has_ring = false) {
++    return AddChildView(std::make_unique<IconButton>(palette_, has_ring,
++                                                     std::move(pressed)));
++  }
++
++  bool IsOnTrack(const gfx::PointF& point) const {
++    return can_seek_ && std::abs((point - measures_.cover).Length() -
++                                 measures_.track_radius) <= kTrackReach;
++  }
++
++  // Clockwise from the top.
++  double GetPartAt(const gfx::PointF& point) const {
++    const gfx::Vector2dF way = point - measures_.cover;
++    const double part =
++        std::atan2(way.x(), -way.y()) / (2 * std::numbers::pi);
++    return part < 0 ? part + 1 : part;
++  }
++
++  void OnCover(const SkBitmap& bitmap) {
++    cover_ = gfx::ImageSkia();
++    const int side = std::min(bitmap.width(), bitmap.height());
++    SkBitmap square;
++    if (side > 0 &&
++        bitmap.extractSubset(
++            &square, SkIRect::MakeXYWH((bitmap.width() - side) / 2,
++                                       (bitmap.height() - side) / 2, side,
++                                       side))) {
++      if (side > kCoverSize) {
++        square = skia::ImageOperations::Resize(
++            square, skia::ImageOperations::RESIZE_GOOD, kCoverSize, kCoverSize);
++      }
++      cover_ = gfx::ImageSkia::CreateFrom1xBitmap(square);
++    }
++    SchedulePaint();
++  }
++
++  void PaintCover(gfx::Canvas* canvas) {
++    const int radius = measures_.cover_radius;
++    const gfx::Rect place(measures_.cover.x() - radius,
++                          measures_.cover.y() - radius, 2 * radius, 2 * radius);
++    if (!cover_.isNull()) {
++      gfx::ScopedCanvas scoped(canvas);
++      canvas->ClipPath(SkPath::Circle(measures_.cover.x(), measures_.cover.y(),
++                                      radius),
++                       /*do_anti_alias=*/true);
++      canvas->DrawImageInt(cover_, 0, 0, cover_.width(), cover_.height(),
++                           place.x(), place.y(), place.width(), place.height(),
++                           /*filter=*/true);
++      return;
++    }
++    // Without a picture: the icon of the site on a faint disc.
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(SkColorSetA(palette_.glow, 0x30));
++    canvas->DrawCircle(measures_.cover, radius, flags);
++    if (!icon_.isNull()) {
++      const int size = radius * 2 / 3;
++      canvas->DrawImageInt(icon_, 0, 0, icon_.width(), icon_.height(),
++                           measures_.cover.x() - size / 2,
++                           measures_.cover.y() - size / 2, size, size,
++                           /*filter=*/true);
++    }
++  }
++
++  void PaintTrack(gfx::Canvas* canvas) {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setStyle(cc::PaintFlags::kStroke_Style);
++    flags.setStrokeWidth(kTrackWidth);
++    flags.setColor(SkColorSetA(palette_.text, 0x34));
++    canvas->DrawCircle(measures_.cover, measures_.track_radius, flags);
++    if (!duration_.is_positive()) {
++      return;
++    }
++    PaintArc(canvas, measures_.cover, measures_.track_radius, kTrackWidth,
++             part_, kTrackGlow, palette_);
++    const double angle = part_ * 2 * std::numbers::pi;
++    cc::PaintFlags dot;
++    dot.setAntiAlias(true);
++    dot.setColor(color_utils::IsDark(palette_.background) ? SK_ColorWHITE
++                                                          : palette_.edge);
++    canvas->DrawCircle(
++        measures_.cover +
++            gfx::Vector2dF(std::sin(angle) * measures_.track_radius,
++                           -std::cos(angle) * measures_.track_radius),
++        dragging_ ? kDotRadius + 1.5f : kDotRadius, dot);
++  }
++
++  // Asks the tab for the pictures of what it plays.
++  void Observe(content::WebContents* contents) {
++    if (observed_.get() == contents) {
++      return;
++    }
++    observed_ = contents->GetWeakPtr();
++    receiver_.reset();
++    cover_factory_.InvalidateWeakPtrs();
++    image_.reset();
++    cover_ = gfx::ImageSkia();
++    held_.reset();
++    content::MediaSession::Get(contents)->AddObserver(
++        receiver_.BindNewPipeAndPassRemote());
++  }
++
++  void UpdatePosition(content::MediaSession* session, bool can_seek) {
++    const std::optional<media_session::MediaPosition> position =
++        session->GetMediaSessionPosition();
++    // A live broadcast has no end.
++    duration_ = position && !position->duration().is_max()
++                    ? position->duration()
++                    : base::TimeDelta();
++    can_seek_ = can_seek && duration_.is_positive();
++    if (!dragging_ && held_ && base::TimeTicks::Now() > held_until_) {
++      held_.reset();
++    }
++    part_ = 0;
++    std::u16string time = full_artist_;
++    if (duration_.is_positive()) {
++      part_ = std::clamp(held_.value_or(position->GetPosition() / duration_),
++                         0.0, 1.0);
++      time = base::StrCat({FormatTime(duration_ * part_), u" / ",
++                           FormatTime(duration_)});
++    }
++    time_ = gfx::ElideText(time, gfx::FontList(), measures_.time.width(),
++                           gfx::ELIDE_TAIL);
++    SchedulePaint();
 +  }
 +
 +  // The one that was shown when the menu opened, for as long as it is there.
@@ -17654,6 +18009,7 @@ index 0000000..470f909
 +      return;
 +    }
 +    SetVisible(true);
++    Observe(playing.contents);
 +    content::MediaSession* session = content::MediaSession::Get(playing.contents);
 +    const media_session::MediaMetadata& about =
 +        session->GetMediaSessionMetadata();
@@ -17664,14 +18020,16 @@ index 0000000..470f909
 +    if (title != full_title_ || artist != full_artist_) {
 +      full_title_ = title;
 +      full_artist_ = artist;
-+      title_ = gfx::ElideText(title, title_fonts_, kWidth, gfx::ELIDE_TAIL);
-+      artist_ =
-+          gfx::ElideText(artist, gfx::FontList(), kWidth, gfx::ELIDE_TAIL);
++      title_ = gfx::ElideText(title, title_fonts_, measures_.title.width(),
++                              gfx::ELIDE_TAIL);
++      const auto* icon =
++          favicon::ContentFaviconDriver::FromWebContents(playing.contents);
++      icon_ = icon ? icon->GetFavicon().AsImageSkia() : gfx::ImageSkia();
 +      const std::u16string name =
 +          (IsRussian() ? u"Открыть вкладку: " : u"Open the tab: ") + title;
 +      GetViewAccessibility().SetName(name);
-+      SetTooltipText(name);
-+      SchedulePaint();
++      SetTooltipText(artist.empty() ? name
++                                    : base::StrCat({name, u"\n", artist}));
 +    }
 +    if (active_ != playing.active) {
 +      active_ = playing.active;
@@ -17683,7 +18041,10 @@ index 0000000..470f909
 +        session->GetMediaSessionActionsSync();
 +    previous_->SetEnabled(
 +        std::ranges::contains(actions, MediaSessionAction::kPreviousTrack));
-+    next_->SetEnabled(std::ranges::contains(actions, MediaSessionAction::kNextTrack));
++    next_->SetEnabled(
++        std::ranges::contains(actions, MediaSessionAction::kNextTrack));
++    UpdatePosition(session, std::ranges::contains(
++                                actions, MediaSessionAction::kSeekTo));
 +  }
 +
 +  void Pause() { Toggle(GetPlaying()); }
@@ -17710,16 +18071,31 @@ index 0000000..470f909
 +
 +  const raw_ptr<Profile> profile_;
 +  const Palette palette_;
++  const Measures measures_;
 +  const base::RepeatingClosure leave_;
 +  const gfx::FontList title_fonts_;
 +  base::WeakPtr<content::WebContents> contents_;
 +  std::u16string full_title_, full_artist_;
-+  std::u16string title_, artist_;
++  std::u16string title_, time_;
++  base::TimeDelta duration_;
++  bool can_seek_ = false;
++  // How far it is, from 0 to 1.
++  double part_ = 0;
++  // Where the person holds or has just put it.
++  std::optional<double> held_;
++  base::TimeTicks held_until_;
++  bool dragging_ = false;
++  gfx::ImageSkia icon_;
++  std::optional<media_session::MediaImage> image_;
++  gfx::ImageSkia cover_;
++  base::WeakPtr<content::WebContents> observed_;
 +  std::optional<bool> active_;
 +  raw_ptr<IconButton> previous_ = nullptr;
 +  raw_ptr<IconButton> pause_ = nullptr;
 +  raw_ptr<IconButton> next_ = nullptr;
 +  base::RepeatingTimer timer_;
++  mojo::Receiver<media_session::mojom::MediaSessionObserver> receiver_{this};
++  base::WeakPtrFactory<PlayerView> cover_factory_{this};
 +};
 +
 +BEGIN_METADATA(PlayerView)
@@ -17727,17 +18103,19 @@ index 0000000..470f909
 +
 +}  // namespace
 +
-+gfx::Size GetPlayerSize() {
-+  return gfx::Size(kWidth, kTextHeight + 4 + kButtonSize);
++gfx::Size GetPlayerSize(PlayerShape shape) {
++  return GetMeasures(shape).size;
 +}
 +
 +std::unique_ptr<views::View> CreatePlayer(Profile* profile,
 +                                          const Palette& palette,
++                                          PlayerShape shape,
 +                                          base::RepeatingClosure leave) {
 +  if (!FindPlaying(profile).contents) {
 +    return nullptr;
 +  }
-+  return std::make_unique<PlayerView>(profile, palette, std::move(leave));
++  return std::make_unique<PlayerView>(profile, palette, shape,
++                                      std::move(leave));
 +}
 +
 +void TogglePlayback(Profile* profile) {
@@ -17747,10 +18125,10 @@ index 0000000..470f909
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_player.h b/chrome/browser/ui/views/zentrix/zentrix_player.h
 new file mode 100644
-index 0000000..9fc51a6
+index 0000000..cc2a939
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_player.h
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,45 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17775,14 +18153,19 @@ index 0000000..9fc51a6
 +
 +namespace zentrix {
 +
-+// Size of the player inside the menu.
-+gfx::Size GetPlayerSize();
++// How the player lies: under each other in the corner of the window, or side by
++// side above the ring of a new tab.
++enum class PlayerShape { kTall, kWide };
 +
-+// What plays in one of the tabs, also in another room, with buttons to pause
-+// it and to change the track. Null if nothing does. `leave` runs before the tab
++gfx::Size GetPlayerSize(PlayerShape shape);
++
++// What plays in one of the tabs, also in another room: its picture inside a
++// ring that shows how far it is and takes it elsewhere on a click, and buttons
++// to pause it and to change the track. Null if nothing plays. `leave` runs before the tab
 +// with the sound opens.
 +std::unique_ptr<views::View> CreatePlayer(Profile* profile,
 +                                          const Palette& palette,
++                                          PlayerShape shape,
 +                                          base::RepeatingClosure leave);
 +
 +// Pauses what plays, or lets the last thing go on.

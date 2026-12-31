@@ -130,7 +130,16 @@ class Site(BaseHTTPRequestHandler):
                     (8000).to_bytes(4, 'little') * 2 + (1).to_bytes(2, 'little') +
                     (8).to_bytes(2, 'little') + b'data' + size.to_bytes(4, 'little'))
             body = head + bytes(128 + (8 if i % 20 < 10 else -8) for i in range(size))
-            self.send_response(200)
+            # Only what can be asked for in parts can be wound.
+            part = re.match(r'bytes=(\d+)-(\d*)', self.headers.get('Range', ''))
+            if part:
+                first, last = int(part[1]), int(part[2] or len(body) - 1)
+                self.send_response(206)
+                self.send_header('Content-Range', f'bytes {first}-{last}/{len(body)}')
+                body = body[first:last + 1]
+            else:
+                self.send_response(200)
+            self.send_header('Accept-Ranges', 'bytes')
             self.send_header('Content-Type', 'audio/wav')
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
@@ -138,6 +147,16 @@ class Site(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             except OSError:
                 pass
+            return
+        if self.path.startswith('/cover'):
+            # Wider than high, so that the middle has to be cut out.
+            picture = Image.linear_gradient('L').resize((480, 270))
+            picture = Image.merge('RGB', (picture, picture.point(lambda v: v // 3),
+                                          picture.point(lambda v: 160 - v // 2)))
+            picture.paste((255, 220, 200), (260, 60, 320, 120))
+            data = io.BytesIO()
+            picture.save(data, 'PNG')
+            self.answer('image/png', data.getvalue())
             return
         if self.path.startswith('/whole'):
             # Takes the whole screen, as a player does.
@@ -153,7 +172,8 @@ onclick = () => document.documentElement.requestFullscreen();
 <body style="background:#123;color:#fff;font:40px sans-serif">Click to play
 <audio id=a src=/wav loop></audio><script>
 onclick = () => a.play();
-navigator.mediaSession.metadata = new MediaMetadata({title: 'Northern Light', artist: 'Test Band'});
+navigator.mediaSession.metadata = new MediaMetadata({title: 'Northern Light', artist: 'Test Band',
+  artwork: [{src: '/cover.png', sizes: '480x270', type: 'image/png'}]});
 navigator.mediaSession.setActionHandler('nexttrack', () => { a.currentTime = 0; });
 </script>""".encode()
             self.send_response(200)
@@ -677,8 +697,18 @@ def main():
     key('ctrl', 'shift', '1')
     time.sleep(2)
     ring('right')
-    shot('36-player', 1.5)
+    shot('36-player', 2.5)
+    # A quarter of the way round its ring.
+    pyautogui.click(RING[0] + 111 + 59, RING[1] + 120)
+    shot('36b-player-wound', 1.5)
     key('esc')
+    key('ctrl', 't')
+    time.sleep(2)
+    pyautogui.click(*middle, button='right')
+    shot('36c-player-on-new-tab', 2.5)
+    key('esc')
+    key('ctrl', 'w')
+    key('ctrl', '1')
     time.sleep(1)
     ring('middle')
     time.sleep(1)
