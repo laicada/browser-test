@@ -1,14 +1,8 @@
 [
  {
-  "kind": "build4-restart",
-  "run": "52844627062",
+  "kind": "build6-sleep",
+  "run": "52883173996",
   "artifact": "zentrix-win-x64",
-  "options": ""
- },
- {
-  "kind": "chromium-restart",
-  "run": "52288645057",
-  "artifact": "chromium-win-x64",
   "options": ""
  }
 ]
