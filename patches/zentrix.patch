@@ -11167,10 +11167,10 @@ index b6de9f3..34a7125 100644
    ToolbarIcons icons_;
  
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index c5d86ed..50f1148 100644
+index c5d86ed..f01e8e8 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -756,9 +756,40 @@ source_set("browser_view_header") {
+@@ -756,9 +756,42 @@ source_set("browser_view_header") {
  }
  
  source_set("browser_view") {
@@ -11184,6 +11184,8 @@ index c5d86ed..50f1148 100644
 +    "../zentrix/zentrix_features.h",
 +    "../zentrix/zentrix_import.cc",
 +    "../zentrix/zentrix_import.h",
++    "../zentrix/zentrix_memory.cc",
++    "../zentrix/zentrix_memory.h",
 +    "../zentrix/zentrix_menu.cc",
 +    "../zentrix/zentrix_menu.h",
 +    "../zentrix/zentrix_overlay.cc",
@@ -12308,6 +12310,45 @@ index 4ca301b..5a10654 100644
    close_button_->SetColors(colors);
    alert_indicator_->OnParentTabButtonColorChanged();
  
+diff --git a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.cc b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.cc
+index 9a7c862..ab48c29 100644
+--- a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.cc
++++ b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.cc
+@@ -451,7 +451,9 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
+       const bool has_thumbnail =
+           card_data.thumbnail && card_data.thumbnail->has_data();
+       if (!anchor_target->NeedsToShowThumbnail() ||
+-          (card_data.is_tab_discarded && !has_thumbnail)) {
++          // Only new tabs have no thumbnail at all, see TabData.
++          ((card_data.is_tab_discarded || !card_data.thumbnail) &&
++           !has_thumbnail)) {
+         thumbnail_view_->ClearImage();
+       } else {
+         thumbnail_view_->SetWaitingForImage();
+@@ -687,7 +689,8 @@ TabHoverCardBubbleView::TabHoverCardBubbleView(
+     bool valid_thumbnail = card_data.thumbnail &&
+                            card_data.thumbnail->has_data() &&
+                            anchor_target->NeedsToShowThumbnail();
+-    if (tab_card_view_->thumbnail_view() && !valid_thumbnail) {
++    if (tab_card_view_->thumbnail_view() && !valid_thumbnail &&
++        card_data.thumbnail) {
+       // Placeholder image should be used when there is no image data for the
+       // given tab. Otherwise don't flash the placeholder while we wait for the
+       // existing thumbnail to be decompressed.
+diff --git a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc
+index b62b65e..09e960a 100644
+--- a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc
++++ b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc
+@@ -518,7 +518,8 @@ void TabHoverCardController::MaybeStartThumbnailObservation(
+ 
+   auto thumbnail = tab_card_data.thumbnail;
+   if (!thumbnail) {
+-    hover_card_->SetPlaceholderImage();
++    // A new tab, its card has no picture.
++    thumbnail_observer_->Observe(nullptr);
+     thumbnail_wait_state_ = ThumbnailWaitState::kNotWaiting;
+     return;
+   }
 diff --git a/chrome/browser/ui/views/tabs/tab.cc b/chrome/browser/ui/views/tabs/tab.cc
 index 85352d1..b48b40f 100644
 --- a/chrome/browser/ui/views/tabs/tab.cc
@@ -13763,6 +13804,314 @@ index 0000000..0dad764
 +}  // namespace zentrix
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_IMPORT_H_
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_memory.cc b/chrome/browser/ui/views/zentrix/zentrix_memory.cc
+new file mode 100644
+index 0000000..ac5298e
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_memory.cc
+@@ -0,0 +1,234 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/zentrix/zentrix_memory.h"
++
++#include <algorithm>
++#include <map>
++#include <set>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/functional/function_ref.h"
++#include "base/process/process.h"
++#include "base/process/process_handle.h"
++#include "base/task/thread_pool.h"
++#include "build/build_config.h"
++#include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
++#include "chrome/browser/performance_manager/public/user_tuning/user_tuning_utils.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_rooms.h"
++#include "components/performance_manager/public/graph/page_node.h"
++#include "components/performance_manager/public/performance_manager.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/render_process_host.h"
++#include "content/public/browser/web_contents.h"
++#include "url/gurl.h"
++
++#if BUILDFLAG(IS_WIN)
++#include <windows.h>
++
++#include <stddef.h>
++#include <winternl.h>
++
++#include "base/containers/heap_array.h"
++#include "base/containers/span.h"
++#include "chrome/browser/task_manager/sampling/shared_sampler_win_defines.h"
++
++// ntstatus.h conflicts with windows.h.
++#define STATUS_SUCCESS ((NTSTATUS)0x00000000L)
++#define STATUS_INFO_LENGTH_MISMATCH ((NTSTATUS)0xC0000004L)
++#endif
++
++namespace zentrix {
++
++namespace {
++
++// The bytes that each process of the browser has for itself.
++using ProcessSizes = std::map<base::ProcessId, uint64_t>;
++
++ProcessSizes GetProcessSizes() {
++  ProcessSizes sizes;
++#if BUILDFLAG(IS_WIN)
++  using Info = task_manager::SYSTEM_PROCESS_INFORMATION;
++  const base::ProcessId own = base::GetCurrentProcId();
++  auto buffer = base::HeapArray<uint8_t>::Uninit(512 * 1024);
++  ULONG size = 0;
++  // Processes may be added between two attempts.
++  for (int attempt = 0;; ++attempt) {
++    const NTSTATUS result = ::NtQuerySystemInformation(
++        SystemProcessInformation, buffer.data(),
++        static_cast<ULONG>(buffer.size()), &size);
++    if (result == STATUS_SUCCESS) {
++      break;
++    }
++    if (result != STATUS_INFO_LENGTH_MISMATCH || attempt == 5) {
++      return sizes;
++    }
++    buffer = base::HeapArray<uint8_t>::Uninit(
++        std::max<size_t>(size, buffer.size()) * 5 / 4);
++  }
++  base::span<const uint8_t> left =
++      buffer.first(std::min<size_t>(size, buffer.size()));
++  while (left.size() >= offsetof(Info, Threads)) {
++    const auto* const info = reinterpret_cast<const Info*>(left.data());
++    const auto id = static_cast<base::ProcessId>(
++        reinterpret_cast<uintptr_t>(info->ProcessId));
++    const auto parent = static_cast<base::ProcessId>(
++        reinterpret_cast<uintptr_t>(info->ParentProcessId));
++    // The browser starts all of its processes itself.
++    if (id == own || parent == own) {
++      sizes[id] = info->WorkingSetPrivateSize;
++    }
++    if (!info->NextEntryOffset || info->NextEntryOffset > left.size()) {
++      break;
++    }
++    left = left.subspan(info->NextEntryOffset);
++  }
++#endif
++  return sizes;
++}
++
++void ForEachTab(Profile* profile,
++                base::FunctionRef<void(tabs::TabInterface*)> look) {
++  GlobalBrowserCollection::GetInstance()->ForEach(
++      [&](BrowserWindowInterface* browser) {
++        if (browser->GetProfile() == profile &&
++            browser->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
++          TabStripModel* const strip = browser->GetTabStripModel();
++          for (int i = 0; i < strip->count(); ++i) {
++            tabs::TabInterface* const tab = strip->GetTabAtIndex(i);
++            if (!Rooms::IsPlaceholder(tab)) {
++              look(tab);
++            }
++          }
++        }
++        return true;
++      });
++}
++
++void PutToSleep(content::WebContents* contents) {
++  if (contents->WasDiscarded() || IsBusy(contents)) {
++    return;
++  }
++  const auto page = performance_manager::PerformanceManager::
++      GetPrimaryPageNodeForWebContents(contents);
++  if (page) {
++    performance_manager::user_tuning::DiscardPage(
++        page.get(), ::mojom::LifecycleUnitDiscardReason::PROACTIVE,
++        /*ignore_minimum_time_in_background=*/true);
++  }
++}
++
++MemoryUse Sort(base::WeakPtr<Profile> profile, const ProcessSizes& sizes) {
++  MemoryUse use;
++  for (const auto& [id, bytes] : sizes) {
++    use.bytes += bytes;
++  }
++  if (!profile) {
++    return use;
++  }
++  // Pages of the same site may share a process.
++  std::map<base::ProcessId, int> users;
++  std::vector<std::set<base::ProcessId>> processes;
++  ForEachTab(profile.get(), [&](tabs::TabInterface* tab) {
++    content::WebContents* const contents = tab->GetContents();
++    if (contents->WasDiscarded() ||
++        contents->GetController().NeedsReload()) {
++      ++use.sleeping;
++      return;
++    }
++    std::set<base::ProcessId> own;
++    contents->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
++      const base::Process& process = frame->GetProcess()->GetProcess();
++      if (process.IsValid()) {
++        own.insert(process.Pid());
++      }
++    });
++    for (const base::ProcessId id : own) {
++      ++users[id];
++    }
++    processes.push_back(std::move(own));
++    TabMemory& entry = use.tabs.emplace_back();
++    entry.id = tab->GetHandle().raw_value();
++    entry.title = contents->GetTitle();
++    entry.site = contents->GetVisibleURL().GetHost();
++    entry.can_sleep = !IsBusy(contents);
++  });
++  for (size_t i = 0; i < use.tabs.size(); ++i) {
++    for (const base::ProcessId id : processes[i]) {
++      if (const auto size = sizes.find(id); size != sizes.end()) {
++        use.tabs[i].bytes += size->second / users[id];
++      }
++    }
++  }
++  std::ranges::stable_sort(use.tabs, std::greater<>(), &TabMemory::bytes);
++  return use;
++}
++
++}  // namespace
++
++MemoryUse::MemoryUse() = default;
++MemoryUse::MemoryUse(MemoryUse&&) = default;
++MemoryUse& MemoryUse::operator=(MemoryUse&&) = default;
++MemoryUse::~MemoryUse() = default;
++
++void GetMemoryUse(base::WeakPtr<Profile> profile,
++                  base::OnceCallback<void(MemoryUse)> done) {
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(&GetProcessSizes),
++      base::BindOnce(
++          [](base::WeakPtr<Profile> profile,
++             base::OnceCallback<void(MemoryUse)> done, ProcessSizes sizes) {
++            std::move(done).Run(Sort(std::move(profile), sizes));
++          },
++          std::move(profile), std::move(done)));
++}
++
++bool IsBusy(content::WebContents* contents) {
++  if (contents->IsCurrentlyAudible() || contents->IsBeingCaptured() ||
++      contents->HasPictureInPictureVideo() ||
++      contents->HasPictureInPictureDocument()) {
++    return true;
++  }
++  using performance_manager::PerformanceManager;
++  using performance_manager::policies::CanDiscardResult;
++  using performance_manager::policies::DiscardEligibilityPolicy;
++  if (!PerformanceManager::IsAvailable()) {
++    return true;
++  }
++  const auto page =
++      PerformanceManager::GetPrimaryPageNodeForWebContents(contents);
++  auto* policy =
++      DiscardEligibilityPolicy::GetFromGraph(PerformanceManager::GetGraph());
++  return page && policy &&
++         policy->CanDiscard(page.get(),
++                            DiscardEligibilityPolicy::DiscardReason::PROACTIVE,
++                            /*ignore_recent_visibility=*/true) !=
++             CanDiscardResult::kEligible;
++}
++
++void PutToSleep(Profile* profile, int id) {
++  // Sleeping changes the tabs, so they are gathered first.
++  std::vector<base::WeakPtr<content::WebContents>> chosen;
++  ForEachTab(profile, [&](tabs::TabInterface* tab) {
++    if (!id || tab->GetHandle().raw_value() == id) {
++      chosen.push_back(tab->GetContents()->GetWeakPtr());
++    }
++  });
++  for (const auto& contents : chosen) {
++    if (contents) {
++      PutToSleep(contents.get());
++    }
++  }
++}
++
++}  // namespace zentrix
+diff --git a/chrome/browser/ui/views/zentrix/zentrix_memory.h b/chrome/browser/ui/views/zentrix/zentrix_memory.h
+new file mode 100644
+index 0000000..93680af
+--- /dev/null
++++ b/chrome/browser/ui/views/zentrix/zentrix_memory.h
+@@ -0,0 +1,62 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MEMORY_H_
++#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MEMORY_H_
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++#include "base/functional/callback_forward.h"
++#include "base/memory/weak_ptr.h"
++
++class Profile;
++
++namespace content {
++class WebContents;
++}
++
++// What takes the memory, for the settings page.
++namespace zentrix {
++
++struct TabMemory {
++  // The handle of the tab.
++  int id = 0;
++  std::u16string title;
++  std::string site;
++  // Its share of the processes it runs in.
++  uint64_t bytes = 0;
++  bool can_sleep = false;
++};
++
++struct MemoryUse {
++  MemoryUse();
++  MemoryUse(MemoryUse&&);
++  MemoryUse& operator=(MemoryUse&&);
++  ~MemoryUse();
++
++  // All processes of the browser, as the task manager of Windows counts them.
++  // Zero if it isn't known.
++  uint64_t bytes = 0;
++  // Tabs that are asleep.
++  int sleeping = 0;
++  // Those that are awake, the biggest one first.
++  std::vector<TabMemory> tabs;
++};
++
++// Looks at all windows of `profile`, incognito ones aren't among them.
++void GetMemoryUse(base::WeakPtr<Profile> profile,
++                  base::OnceCallback<void(MemoryUse)> done);
++
++// Whether falling asleep would cost the person something: sound, a call, a
++// download, text that was typed and not sent, or the tab is in sight.
++bool IsBusy(content::WebContents* contents);
++
++// Puts a tab to sleep unless it is busy, all others for `id` 0.
++void PutToSleep(Profile* profile, int id);
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MEMORY_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.cc b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
 new file mode 100644
 index 0000000..fa1730e
@@ -17380,10 +17729,10 @@ index 0000000..9fc51a6
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_PLAYER_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_rooms.cc b/chrome/browser/ui/views/zentrix/zentrix_rooms.cc
 new file mode 100644
-index 0000000..aa7aaf0
+index 0000000..c38b0e3
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_rooms.cc
-@@ -0,0 +1,984 @@
+@@ -0,0 +1,958 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17409,7 +17758,6 @@ index 0000000..aa7aaf0
 +#include "base/task/thread_pool.h"
 +#include "base/threading/platform_thread.h"
 +#include "chrome/browser/browser_process.h"
-+#include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/sessions/session_service.h"
 +#include "chrome/browser/sessions/session_service_factory.h"
@@ -17422,9 +17770,8 @@ index 0000000..aa7aaf0
 +#include "chrome/browser/ui/tabs/tab_group_model.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/unload_controller.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_memory.h"
 +#include "chrome/common/webui_url_constants.h"
-+#include "components/performance_manager/public/graph/page_node.h"
-+#include "components/performance_manager/public/performance_manager.h"
 +#include "components/pref_registry/pref_registry_syncable.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/sessions/content/content_serialized_navigation_builder.h"
@@ -17486,30 +17833,6 @@ index 0000000..aa7aaf0
 +          (url.host() == chrome::kChromeUINewTabHost ||
 +           url.host() == chrome::kChromeUINewTabPageHost ||
 +           url.host() == chrome::kChromeUINewTabPageThirdPartyHost));
-+}
-+
-+// Sound, a call, a download, text that was typed and not sent.
-+bool IsBusy(content::WebContents* contents) {
-+  if (contents->IsCurrentlyAudible() || contents->IsBeingCaptured() ||
-+      contents->HasPictureInPictureVideo() ||
-+      contents->HasPictureInPictureDocument()) {
-+    return true;
-+  }
-+  using performance_manager::PerformanceManager;
-+  using performance_manager::policies::CanDiscardResult;
-+  using performance_manager::policies::DiscardEligibilityPolicy;
-+  if (!PerformanceManager::IsAvailable()) {
-+    return true;
-+  }
-+  const auto page =
-+      PerformanceManager::GetPrimaryPageNodeForWebContents(contents);
-+  auto* policy =
-+      DiscardEligibilityPolicy::GetFromGraph(PerformanceManager::GetGraph());
-+  return page && policy &&
-+         policy->CanDiscard(page.get(),
-+                            DiscardEligibilityPolicy::DiscardReason::PROACTIVE,
-+                            /*ignore_recent_visibility=*/true) !=
-+             CanDiscardResult::kEligible;
 +}
 +
 +void WriteFile(const base::FilePath& path, const base::DictValue& value) {
@@ -18570,10 +18893,10 @@ index 0000000..b4fc60b
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_ROOMS_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_settings_page.h b/chrome/browser/ui/views/zentrix/zentrix_settings_page.h
 new file mode 100644
-index 0000000..e5be421
+index 0000000..111fd5e
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_settings_page.h
-@@ -0,0 +1,430 @@
+@@ -0,0 +1,498 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -18669,6 +18992,8 @@ index 0000000..e5be421
 +}
 +.calm .switch::after { transition: none; }
 +input[type=range] { accent-color: var(--ink); width: 180px; height: 30px; }
++.title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.size { flex: none; font-size: 14px; font-variant-numeric: tabular-nums; }
 +.off, .button:disabled { opacity: .45; }
 +kbd {
 +  font: inherit; font-size: 14px; border: 1px solid var(--rim);
@@ -18887,6 +19212,69 @@ index 0000000..e5be421
 +  after.element.inert = !state.sleep;
 +});
 +
++section(say('Память', 'Memory'));
++const rest = make('button', {type: 'button', className: 'button'},
++                  say('Усыпить остальные', 'Put the others to sleep'));
++const memory = row(say('Занято сейчас', 'In use now'), ' ', rest);
++const heavy = make('div');
++main.append(heavy);
++let heavyShown = '';
++// `id` is empty for all tabs that can sleep.
++function sleep(...id) {
++  chrome.send('sleepTab', id);
++  // The processes need a moment to end.
++  setTimeout(askForMemory, 300);
++  setTimeout(askForMemory, 2000);
++}
++rest.addEventListener('click', () => sleep());
++function askForMemory() {
++  if (!document.hidden) {
++    chrome.send('memory');
++  }
++}
++window.showMemory = state => {
++  const size = megabytes => megabytes >= 1000 ?
++      `${(megabytes / 1024).toLocaleString(say('ru', 'en'), {
++        minimumFractionDigits: 1, maximumFractionDigits: 1})} ` +
++          say('ГБ', 'GB') :
++      `${megabytes} ` + say('МБ', 'MB');
++  memory.small.textContent = [
++    state.all > 0 && size(state.all),
++    state.sleeping > 0 &&
++        say(`вкладок спит: ${state.sleeping}`, `asleep: ${state.sleeping}`),
++  ].filter(Boolean).join(', ');
++  rest.disabled = !state.canSleep;
++  if (heavyShown === JSON.stringify(state.tabs)) {
++    return;
++  }
++  heavyShown = JSON.stringify(state.tabs);
++  const focused = document.activeElement.dataset.tab;
++  heavy.replaceChildren(...state.tabs.map(tab => {
++    const name = tab.title || tab.site;
++    const button = make('button', {
++      type: 'button', className: 'button', disabled: !tab.canSleep,
++      title: tab.canSleep ? '' :
++          say('Вкладка на виду, играет или в ней начат текст',
++              'The tab is in sight, plays or has unsent text'),
++      'aria-label': say('Усыпить: ', 'Put to sleep: ') + name,
++    }, say('Усыпить', 'Sleep'));
++    button.dataset.tab = tab.id;
++    button.addEventListener('click', () => sleep(tab.id));
++    return make(
++        'div', {className: 'row'},
++        make('div', {className: 'text'},
++             make('div', {className: 'title', title: name}, name),
++             make('small', {className: 'title'}, tab.site)),
++        make('span', {className: 'size'}, tab.size ? size(tab.size) : ''),
++        button);
++  }));
++  if (focused) {
++    heavy.querySelector(`[data-tab="${focused}"]`)?.focus();
++  }
++};
++document.addEventListener('visibilitychange', askForMemory);
++setInterval(askForMemory, 5000);
++
 +section(say('Игры', 'Games'));
 +toggle('gaming', say('Игровой режим', 'Gaming mode'),
 +       say('Пока на весь экран открыта игра, вкладки замирают и не мешают ей. ' +
@@ -18969,6 +19357,8 @@ index 0000000..e5be421
 +         ['Ctrl+W', 'Закрыть вкладку', 'Close the tab'],
 +         ['Ctrl+Shift+T', 'Вернуть закрытую вкладку', 'Reopen a closed tab'],
 +         ['Ctrl+1 … Ctrl+8', 'Перейти к вкладке', 'Go to a tab'],
++         ['Ctrl+Shift+1 … 5', 'Перейти в комнату', 'Go to a room'],
++         ['F11', 'На весь экран', 'Full screen'],
 +         ['Alt+← ' + say('и', 'and') + ' Alt+→', 'Назад и вперёд',
 +          'Back and forward'],
 +         ['Ctrl+D', 'Добавить в закладки', 'Bookmark the page'],
@@ -18999,6 +19389,7 @@ index 0000000..e5be421
 +  main.classList.add('ready');
 +};
 +chrome.send('start');
++chrome.send('memory');
 +)page";
 +
 +}  // namespace zentrix
@@ -19006,10 +19397,10 @@ index 0000000..e5be421
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_SETTINGS_PAGE_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_settings_ui.cc b/chrome/browser/ui/views/zentrix/zentrix_settings_ui.cc
 new file mode 100644
-index 0000000..bf1cbec
+index 0000000..2a2adc9
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_settings_ui.cc
-@@ -0,0 +1,569 @@
+@@ -0,0 +1,621 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -19040,6 +19431,7 @@ index 0000000..bf1cbec
 +#include "chrome/browser/themes/theme_service_factory.h"
 +#include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_import.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_memory.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_settings_page.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_start_page.h"
 +#include "chrome/browser/zentrix/ad_block.h"
@@ -19192,6 +19584,12 @@ index 0000000..bf1cbec
 +        "import", base::BindRepeating(&Handler::Import, base::Unretained(this)));
 +    web_ui()->RegisterMessageCallback(
 +        "finish", base::BindRepeating(&Handler::Finish, base::Unretained(this)));
++    web_ui()->RegisterMessageCallback(
++        "memory",
++        base::BindRepeating(&Handler::FindMemory, base::Unretained(this)));
++    web_ui()->RegisterMessageCallback(
++        "sleepTab",
++        base::BindRepeating(&Handler::SleepTab, base::Unretained(this)));
 +    web_ui()->RegisterMessageCallback(
 +        "chooseFolder",
 +        base::BindRepeating(&Handler::ChooseFolder, base::Unretained(this)));
@@ -19445,6 +19843,51 @@ index 0000000..bf1cbec
 +      engines.Append(std::move(pair));
 +    }
 +    return engines;
++  }
++
++  // The page asks again and again while it is in sight.
++  void FindMemory(const base::ListValue& args) {
++    GetMemoryUse(
++        profile()->GetWeakPtr(),
++        base::BindOnce(
++            [](base::WeakPtr<Handler> handler, MemoryUse use) {
++              if (handler && handler->IsJavascriptAllowed()) {
++                handler->ShowMemory(use);
++              }
++            },
++            weak_factory_.GetWeakPtr()));
++  }
++
++  void ShowMemory(const MemoryUse& use) {
++    static constexpr size_t kMostTabs = 6;
++    const auto to_megabytes = [](uint64_t bytes) {
++      return static_cast<int>((bytes + (1 << 19)) >> 20);
++    };
++    base::DictValue memory;
++    memory.Set("all", to_megabytes(use.bytes));
++    memory.Set("sleeping", use.sleeping);
++    memory.Set("canSleep",
++               std::ranges::any_of(use.tabs, &TabMemory::can_sleep));
++    base::ListValue tabs;
++    for (const TabMemory& tab : use.tabs) {
++      if (tabs.size() == kMostTabs) {
++        break;
++      }
++      base::DictValue entry;
++      entry.Set("id", tab.id);
++      entry.Set("title", tab.title);
++      entry.Set("site", tab.site);
++      entry.Set("size", to_megabytes(tab.bytes));
++      entry.Set("canSleep", tab.can_sleep);
++      tabs.Append(std::move(entry));
++    }
++    memory.Set("tabs", std::move(tabs));
++    CallJavascriptFunction("showMemory", memory);
++  }
++
++  // Without a number, all that can.
++  void SleepTab(const base::ListValue& args) {
++    PutToSleep(profile(), args.empty() ? 0 : args[0].GetIfInt().value_or(0));
 +  }
 +
 +  void FindBrowsers(const base::ListValue& args) {
@@ -82354,6 +82797,43 @@ index 63e1b6c..a8693f0 100644
  }
  
  content_settings::CookieSettings*
+diff --git a/components/subresource_filter/content/browser/ruleset_service.cc b/components/subresource_filter/content/browser/ruleset_service.cc
+index 0e6ecd1..1205f28 100644
+--- a/components/subresource_filter/content/browser/ruleset_service.cc
++++ b/components/subresource_filter/content/browser/ruleset_service.cc
+@@ -197,10 +197,11 @@ std::unique_ptr<RulesetService> RulesetService::Create(
+           {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
+            base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}));
+ 
+-  // Runner for tasks that do not influence user experience.
++  // Zentrix: ads get through until the rules are indexed, and a heavy page can
++  // keep BEST_EFFORT tasks waiting for minutes.
+   scoped_refptr<base::SequencedTaskRunner> background_task_runner(
+       base::ThreadPool::CreateSequencedTaskRunner(
+-          {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
++          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+            base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}));
+ 
+   base::FilePath indexed_ruleset_base_dir =
+@@ -270,6 +271,8 @@ void RulesetService::IndexAndStoreAndPublishRulesetIfNeeded(
+   // unindexed ruleset, to be processed during initialization.
+   if (!is_initialized_) {
+     queued_unindexed_ruleset_info_ = unindexed_ruleset_info;
++    // Zentrix: the posted task would wait for a quiet moment.
++    FinishInitialization();
+     return;
+   }
+ 
+@@ -456,6 +459,9 @@ RulesetService::IndexAndWriteRulesetResult RulesetService::WriteRuleset(
+ }
+ 
+ void RulesetService::FinishInitialization() {
++  if (is_initialized_) {
++    return;
++  }
+   is_initialized_ = true;
+ 
+   IndexedRulesetVersion most_recently_indexed_version(config_.filter_tag);
 diff --git a/components/subresource_filter/content/renderer/subresource_filter_agent.cc b/components/subresource_filter/content/renderer/subresource_filter_agent.cc
 index fd8479f..cdc5c9c 100644
 --- a/components/subresource_filter/content/renderer/subresource_filter_agent.cc

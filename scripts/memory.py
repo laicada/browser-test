@@ -100,6 +100,37 @@ def targets():
         return [t for t in json.load(answer) if t['type'] == 'page']
 
 
+def in_settings(link, code):
+    """Runs a line in the settings page and returns what it gives."""
+    link.send(json.dumps({'id': 1, 'method': 'Runtime.evaluate',
+                          'params': {'expression': code, 'returnByValue': True}}))
+    while True:
+        message = json.loads(link.recv())
+        if message.get('id') == 1:
+            return message.get('result', {}).get('result', {}).get('value', message)
+
+
+def put_to_sleep():
+    """The memory part of the settings: what it says and what its button does."""
+    start(*SITES)
+    time.sleep(75)
+    with urllib.request.urlopen(urllib.request.Request(
+            f'http://127.0.0.1:{PORT}/json/new?chrome://zentrix', method='PUT')) as answer:
+        page = json.load(answer)
+    link = websocket.create_connection(page['webSocketDebuggerUrl'], timeout=30)
+    time.sleep(8)
+    shown = 'memory.small.textContent + "\\n" + heavy.innerText'
+    measure('10 real sites and the settings')
+    print('SHOWN', in_settings(link, shown), flush=True)
+    print('PRESS', in_settings(link, 'const off = rest.disabled; rest.click(); "disabled: " + off'), flush=True)
+    for seconds in (10, 20):
+        time.sleep(seconds)
+        measure(f'put to sleep, {seconds} s later')
+        print('SHOWN', in_settings(link, shown), flush=True)
+    link.close()
+    stop()
+
+
 def dump(name):
     """What the memory is taken by inside each process."""
     with urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json/version') as answer:
@@ -199,6 +230,9 @@ def main():
             time.sleep(seconds)
             measure(f'10 real sites, {seconds} s later')
         stop()
+        return
+    if KIND.endswith('-sleep'):
+        put_to_sleep()
         return
     if KIND.endswith('-restart'):
         # The tabs of the last time come back.
