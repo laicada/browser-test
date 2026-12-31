@@ -8700,10 +8700,10 @@ index 31cb949..c182b1d 100644
 +CUBIC_TO, 10.863f, 13.184f, 13.184f, 10.863f, 13.184f, 8,
  CLOSE
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 24b6bb0..bb003f6 100644
+index 24b6bb0..3dfc88f 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1001,6 +1001,18 @@ source_set("core") {
+@@ -1001,6 +1001,20 @@ source_set("core") {
      "after_startup_task_utils.cc",
      "browser_about_handler.cc",
      "browser_process_impl.cc",
@@ -8717,12 +8717,14 @@ index 24b6bb0..bb003f6 100644
 +    "zentrix/gaming_mode.h",
 +    "zentrix/page_shot.cc",
 +    "zentrix/page_shot.h",
++    "zentrix/update_signature.cc",
++    "zentrix/update_signature.h",
 +    "zentrix/updater.cc",
 +    "zentrix/updater.h",
      "chrome_browser_field_trials.cc",
      "chrome_browser_interface_binders.cc",
      "chrome_browser_interface_binders.h",
-@@ -1425,6 +1437,8 @@ source_set("core") {
+@@ -1425,6 +1439,8 @@ source_set("core") {
      "//components/subresource_filter/content/browser",
      "//components/subresource_filter/content/mojom",
      "//components/subresource_filter/core/browser",
@@ -9859,6 +9861,33 @@ index 4d00217..e2e86c7 100644
  
    registry->RegisterDictionaryPref(prefs::kHttpsUpgradeFallbacks);
    registry->RegisterDictionaryPref(prefs::kHttpsUpgradeNavigations);
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+index 5b0f5bb..ffc3d05 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -60,6 +60,7 @@
+ #include "chrome/browser/web_applications/web_app_registrar.h"
+ #include "chrome/browser/web_applications/web_app_tab_helper.h"
+ #include "chrome/browser/web_applications/web_app_utils.h"
++#include "chrome/common/webui_url_constants.h"
+ #include "components/blocked_content/popup_blocker.h"
+ #include "components/blocked_content/popup_tracker.h"
+ #include "components/content_settings/core/browser/host_content_settings_map.h"
+@@ -868,6 +869,14 @@ void BrowserWebContentsDelegate::SetContentsBounds(content::WebContents* source,
+ 
+ void BrowserWebContentsDelegate::UpdateTargetURL(content::WebContents* source,
+                                                  const GURL& url) {
++  // Zentrix: the ring covers the page of a new tab, so its links are not seen.
++  const GURL& page = source->GetLastCommittedURL();
++  if (!url.is_empty() && page.SchemeIs(content::kChromeUIScheme) &&
++      (page.host() == chrome::kChromeUINewTabHost ||
++       page.host() == chrome::kChromeUINewTabPageHost ||
++       page.host() == chrome::kChromeUINewTabPageThirdPartyHost)) {
++    return;
++  }
+   std::vector<StatusBubble*> status_bubbles =
+       browser_ui_controller_->GetStatusBubbles();
+   for (StatusBubble* status_bubble : status_bubbles) {
 diff --git a/chrome/browser/ui/browser_window/internal/profile_browser_collection.cc b/chrome/browser/ui/browser_window/internal/profile_browser_collection.cc
 index 1859358..a1bf3be 100644
 --- a/chrome/browser/ui/browser_window/internal/profile_browser_collection.cc
@@ -75210,12 +75239,100 @@ index 0000000..eb1c41c
 +}  // namespace zentrix
 +
 +#endif  // CHROME_BROWSER_ZENTRIX_PAGE_SHOT_H_
+diff --git a/chrome/browser/zentrix/update_signature.cc b/chrome/browser/zentrix/update_signature.cc
+new file mode 100644
+index 0000000..a7f48a0
+--- /dev/null
++++ b/chrome/browser/zentrix/update_signature.cc
+@@ -0,0 +1,51 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/zentrix/update_signature.h"
++
++#include <array>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/base64.h"
++#include "base/containers/span.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "crypto/keypair.h"
++#include "crypto/sign.h"
++
++namespace zentrix {
++
++namespace {
++
++// Ed25519.
++constexpr std::array<uint8_t, 32> kPublicKey = {
++    0xfd, 0x2f, 0x83, 0xa0, 0x74, 0xad, 0x9e, 0x36, 0xc7, 0xb6,
++    0x1c, 0xc5, 0xb2, 0xbe, 0xf6, 0x79, 0xef, 0x3c, 0x81, 0x92,
++    0x2e, 0x58, 0xac, 0x3a, 0xc7, 0xe8, 0x4f, 0x7f, 0x3f, 0x01,
++    0xd7, 0xd1,
++};
++
++}  // namespace
++
++bool IsUpdateSigned(std::string_view version,
++                    std::string_view sha256,
++                    int64_t size,
++                    std::string_view signature) {
++  const std::optional<std::vector<uint8_t>> bytes =
++      base::Base64Decode(signature);
++  if (!bytes) {
++    return false;
++  }
++  const std::string text =
++      base::StrCat({"zentrix update\n", version, "\n", sha256, "\n",
++                    base::NumberToString(size), "\n"});
++  return crypto::sign::Verify(
++      crypto::sign::ED25519,
++      crypto::keypair::PublicKey::FromEd25519PublicKey(kPublicKey),
++      base::as_byte_span(text), *bytes);
++}
++
++}  // namespace zentrix
+diff --git a/chrome/browser/zentrix/update_signature.h b/chrome/browser/zentrix/update_signature.h
+new file mode 100644
+index 0000000..92e8aad
+--- /dev/null
++++ b/chrome/browser/zentrix/update_signature.h
+@@ -0,0 +1,25 @@
++// Copyright 2026 The Zentrix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_ZENTRIX_UPDATE_SIGNATURE_H_
++#define CHROME_BROWSER_ZENTRIX_UPDATE_SIGNATURE_H_
++
++#include <stdint.h>
++
++#include <string_view>
++
++namespace zentrix {
++
++// Whether the installer with this hash was published by the makers of the
++// browser. The key isn't kept on GitHub, so whoever gets into the place where
++// the updates lie still can't send out a program of their own.
++// `sha256` is in lower case, `signature` in Base64.
++[[nodiscard]] bool IsUpdateSigned(std::string_view version,
++                                  std::string_view sha256,
++                                  int64_t size,
++                                  std::string_view signature);
++
++}  // namespace zentrix
++
++#endif  // CHROME_BROWSER_ZENTRIX_UPDATE_SIGNATURE_H_
 diff --git a/chrome/browser/zentrix/updater.cc b/chrome/browser/zentrix/updater.cc
 new file mode 100644
-index 0000000..04c2220
+index 0000000..5e2b8f9
 --- /dev/null
 +++ b/chrome/browser/zentrix/updater.cc
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,450 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -75244,6 +75361,7 @@ index 0000000..04c2220
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/net/system_network_context_manager.h"
 +#include "chrome/browser/zentrix/gaming_mode.h"
++#include "chrome/browser/zentrix/update_signature.h"
 +#include "chrome/common/chrome_paths.h"
 +#include "components/prefs/pref_registry_simple.h"
 +#include "components/prefs/pref_service.h"
@@ -75540,6 +75658,13 @@ index 0000000..04c2220
 +      !release.url.starts_with(prefix) ||
 +      release.sha256.size() != crypto::hash::kSha256Size * 2 ||
 +      release.size <= 0 || release.size > kMaxInstallerSize) {
++    return std::nullopt;
++  }
++  // An update that is tried out comes from this computer and has no signature.
++  const std::string* signature = dict->FindString("signature");
++  if (signature ? !IsUpdateSigned(*version, release.sha256, release.size,
++                                  *signature)
++                : !net::IsLocalhost(try_out)) {
 +    return std::nullopt;
 +  }
 +  return release;

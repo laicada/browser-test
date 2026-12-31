@@ -1,4 +1,6 @@
 # Publishes a finished build. Every installed browser updates itself to it.
+# release.json: {"run": "..."} only prints what has to be signed (line SIGN).
+# With the signature of exactly that in "signature", the build is published.
 name: Publish Zentrix
 on:
   push:
@@ -21,7 +23,10 @@ jobs:
         run: |
           $run = (Get-Content release.json | ConvertFrom-Json).run
           if ($run -notmatch '^\d+$') { throw 'Bad release.json' }
+          $signature = (Get-Content release.json | ConvertFrom-Json).signature
+          if ($signature -and $signature -notmatch '^[A-Za-z0-9+/]{86}==$') { throw 'Bad signature' }
           "run=$run" >> $env:GITHUB_OUTPUT
+          "signature=$signature" >> $env:GITHUB_OUTPUT
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: zentrix-win-x64
@@ -31,16 +36,21 @@ jobs:
       - shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNATURE: ${{ steps.settings.outputs.signature }}
         run: |
           $version = (Get-Item D:/dist/Chrome-bin/chrome.exe).VersionInfo.ProductVersion
           if ($version -notmatch '^\d+(\.\d+){3}$') { throw "Bad version $version" }
           Move-Item D:/dist/mini_installer.exe D:/dist/Zentrix-Setup.exe
           $setup = Get-Item D:/dist/Zentrix-Setup.exe
+          $sha256 = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "SIGN $version $sha256 $($setup.Length)"
+          if (-not $env:SIGNATURE) { exit 0 }
           [ordered]@{
             version = $version
             url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$version/Zentrix-Setup.exe"
-            sha256 = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+            sha256 = $sha256
             size = $setup.Length
+            signature = $env:SIGNATURE
           } | ConvertTo-Json | Set-Content D:/dist/update.json -Encoding utf8NoBOM
           gh release create "v$version" D:/dist/Zentrix-Setup.exe D:/dist/update.json `
             --title "Zentrix $version" --notes "" --target $env:GITHUB_SHA --latest
