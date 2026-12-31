@@ -265,12 +265,15 @@ def guard():
             continue
         print(f'GUARD: {free} MB free, {commit} MB to promise, {quiet:.0f} s after {LAST_MARK[1]}',
               flush=True)
-        subprocess.run(['powershell', '-NoProfile', '-Command',
-                        'Get-CimInstance Win32_Process | Sort-Object -Descending PrivatePageCount |'
-                        ' Select-Object -First 12 | ForEach-Object { "{0} {1} MB {2} s {3}" -f $_.ProcessId,'
-                        ' [int]($_.PrivatePageCount/1MB), [int]($_.UserModeTime/1e7),'
-                        ' "$($_.CommandLine)".Substring(0, [Math]::Min(170, "$($_.CommandLine)".Length)) }'],
-                       timeout=60)
+        try:
+            subprocess.run(['powershell', '-NoProfile', '-Command',
+                            'Get-CimInstance Win32_Process | Sort-Object -Descending PrivatePageCount |'
+                            ' Select-Object -First 12 | ForEach-Object { "{0} {1} MB {2} s {3}" -f $_.ProcessId,'
+                            ' [int]($_.PrivatePageCount/1MB), [int]($_.UserModeTime/1e7),'
+                            ' "$($_.CommandLine)".Substring(0, [Math]::Min(170, "$($_.CommandLine)".Length)) }'],
+                           timeout=60)
+        except subprocess.TimeoutExpired as error:
+            print(error, flush=True)
         try:
             ImageGrab.grab().save(FOLDER / 'guard.png')
         except OSError as error:
