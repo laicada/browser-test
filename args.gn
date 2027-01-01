@@ -1,4 +1,4 @@
-# Official, optimised build of unmodified Chromium for Windows x64.
+# Official, optimised build of Chromium for Windows x64.
 target_cpu = "x64"
 is_debug = false
 is_official_build = true
@@ -11,6 +11,10 @@ v8_symbol_level = 0
 
 use_siso = true
 use_remoteexec = false
+
+# Ordinary videos: H.264 and AAC. The sound goes through the decoder of Windows.
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
 
 # Without this, Chromium turns on dozens of Google's experiments, not its own defaults.
 disable_fieldtrial_testing_config = true

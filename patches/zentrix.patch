@@ -10240,10 +10240,48 @@ index a0b70b9..8c213b3 100644
          }
        }
 diff --git a/chrome/browser/ui/omnibox/omnibox_edit_model.cc b/chrome/browser/ui/omnibox/omnibox_edit_model.cc
-index 83ac1df..10000c7 100644
+index 83ac1df..4d43c10 100644
 --- a/chrome/browser/ui/omnibox/omnibox_edit_model.cc
 +++ b/chrome/browser/ui/omnibox/omnibox_edit_model.cc
-@@ -1472,20 +1472,13 @@ void OmniboxEditModel::OnKillFocus() {
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
+ 
+ #include <stddef.h>
+@@ -41,6 +42,7 @@
+ #include "chrome/browser/ui/omnibox/omnibox_popup_state_manager.h"
+ #include "chrome/browser/ui/omnibox/omnibox_popup_view.h"
+ #include "chrome/browser/ui/omnibox/omnibox_view.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
+ #include "chrome/common/chrome_features.h"
+ #include "chrome/common/webui_url_constants.h"
+ #include "chrome/grit/theme_resources.h"
+@@ -88,6 +90,7 @@
+ #include "components/omnibox/common/omnibox_feature_configs.h"
+ #include "components/omnibox/common/omnibox_features.h"
+ #include "components/omnibox/common/omnibox_focus_state.h"
++#include "components/prefs/pref_service.h"
+ #include "components/search_engines/ai_mode_button_service.h"
+ #include "components/search_engines/search_engine_type.h"
+ #include "components/search_engines/template_url.h"
+@@ -1406,6 +1409,13 @@ void OmniboxEditModel::StartZeroSuggestRequest(
+     return;
+   }
+ 
++  // Zentrix: the empty line of a new tab has the shortcuts right under it, and a
++  // list would hide them.
++  if (!user_clobbered_permanent_text && GetText().empty() &&
++      g_browser_process->local_state()->GetBoolean(zentrix::kFavoritesPref)) {
++    return;
++  }
++
+   // Early exit if the page has not loaded yet, so we don't annoy users.
+   if (!controller_->client()->CurrentPageExists()) {
+     return;
+@@ -1472,20 +1482,13 @@ void OmniboxEditModel::OnKillFocus() {
  }
  
  bool OmniboxEditModel::OnEscapeKeyPressed() {
@@ -10267,7 +10305,7 @@ index 83ac1df..10000c7 100644
    if (controller_->client()->CurrentPageExists() &&
        !controller_->client()->IsLoading()) {
      controller_->client()->DiscardNonCommittedNavigations();
-@@ -1494,59 +1487,20 @@ bool OmniboxEditModel::OnEscapeKeyPressed() {
+@@ -1494,59 +1497,20 @@ bool OmniboxEditModel::OnEscapeKeyPressed() {
      }
    }
  
@@ -10328,7 +10366,7 @@ index 83ac1df..10000c7 100644
    controller_->client()->FocusWebContents();
    return true;
  }
-@@ -2741,12 +2695,8 @@ void OmniboxEditModel::OpenMatch(
+@@ -2741,12 +2705,8 @@ void OmniboxEditModel::OpenMatch(
      return;
    }
  
@@ -13030,10 +13068,10 @@ index 0000000..5ceb7a9
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_DOWNLOADS_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_favorites.cc b/chrome/browser/ui/views/zentrix/zentrix_favorites.cc
 new file mode 100644
-index 0000000..e02e3d4
+index 0000000..adb9976
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_favorites.cc
-@@ -0,0 +1,957 @@
+@@ -0,0 +1,964 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -13206,6 +13244,13 @@ index 0000000..e02e3d4
 +  }
 +
 + protected:
++  void VisibilityChanged(views::View* starting_from, bool visible) override {
++    views::Button::VisibilityChanged(starting_from, visible);
++    // A tile that comes back under a mouse at rest would stay lit, since it
++    // isn't told when the mouse leaves. The next move of the mouse lights it.
++    SetState(STATE_NORMAL);
++  }
++
 +  virtual bool IsLit() const {
 +    return GetState() == STATE_HOVERED || GetState() == STATE_PRESSED ||
 +           HasFocus();
@@ -82504,7 +82549,7 @@ index c23cef8..254308e 100644
  BASE_FEATURE(kAimServerEligibilityEnabled, base::FEATURE_ENABLED_BY_DEFAULT);
  
 diff --git a/components/omnibox/browser/autocomplete_controller.cc b/components/omnibox/browser/autocomplete_controller.cc
-index 68c4ede..015c569 100644
+index 68c4ede..125006e 100644
 --- a/components/omnibox/browser/autocomplete_controller.cc
 +++ b/components/omnibox/browser/autocomplete_controller.cc
 @@ -1354,7 +1354,12 @@ bool AutocompleteController::ShouldRunProvider(
@@ -82519,6 +82564,18 @@ index 68c4ede..015c569 100644
 +#endif
      default:
        break;
+   }
+@@ -1546,8 +1551,9 @@ void AutocompleteController::InitializeSyncProviders(int provider_types) {
+   if (provider_types &
+       static_cast<int>(AutocompleteProvider::Type::kFeaturedSearch)) {
+     auto featured_search_provider =
+-        base::MakeRefCounted<FeaturedSearchProvider>(provider_client_.get(),
+-                                                     config_.show_iph_matches);
++        // Zentrix: no advertising of features in the list.
++        base::MakeRefCounted<FeaturedSearchProvider>(
++            provider_client_.get(), /*show_iph_matches=*/false);
+     featured_search_provider_ = featured_search_provider.get();
+     providers_.push_back(std::move(featured_search_provider));
    }
 diff --git a/components/omnibox/browser/autocomplete_match.cc b/components/omnibox/browser/autocomplete_match.cc
 index ebbd2e6..efb52af 100644
@@ -85552,6 +85609,213 @@ index 9551dab..bfd5c61 100644
 +CUBIC_TO, 4.224f, 16.295f, 7.705f, 19.776f, 12, 19.776f,
 +CUBIC_TO, 16.295f, 19.776f, 19.776f, 16.295f, 19.776f, 12,
 +CLOSE
+diff --git a/media/base/win/mf_helpers.cc b/media/base/win/mf_helpers.cc
+index e121ba1..d36abb1 100644
+--- a/media/base/win/mf_helpers.cc
++++ b/media/base/win/mf_helpers.cc
+@@ -540,7 +540,8 @@ HRESULT GetAacAudioType(const AudioDecoderConfig& decoder_config,
+ 
+   size_t extra_size = wave_format_size - sizeof(WAVEFORMATEX);
+   aac_wave_format->wfx.cbSize = static_cast<WORD>(extra_size);
+-  aac_wave_format->wPayloadType = 0;  // RAW AAC
++  // Without an audio specific config only the ADTS headers describe the sound.
++  aac_wave_format->wPayloadType = extra_data.empty() ? 1 : 0;  // ADTS : RAW
+   aac_wave_format->wAudioProfileLevelIndication =
+       0xFE;                          // no audio profile specified
+   aac_wave_format->wStructType = 0;  // audio specific config follows
+diff --git a/media/filters/win/media_foundation_audio_decoder.cc b/media/filters/win/media_foundation_audio_decoder.cc
+index ed9529f..413b617 100644
+--- a/media/filters/win/media_foundation_audio_decoder.cc
++++ b/media/filters/win/media_foundation_audio_decoder.cc
+@@ -50,19 +50,29 @@ bool CodecSupportsFloatOutput(AudioCodec codec) {
+   return false;
+ }
+ 
++// `exact` is for AAC, see below.
+ bool CodecSupportsFormat(const AudioDecoderConfig& config,
+-                         const WAVEFORMATEX& format) {
++                         const WAVEFORMATEX& format,
++                         bool exact) {
+   if (config.channels() == format.nChannels &&
+       config.samples_per_second() == static_cast<int>(format.nSamplesPerSec)) {
+     return true;
+   }
++  if (exact) {
++    return false;
++  }
+ 
+   // Sometimes HE-AAC configurations may be off by a factor of two, so allow
+   // such cases -- they'll reconfigure upon first decoded frame.
++  // The rate and the channels double independently of each other (SBR and
++  // parametric stereo), and the container may name either value.
++  auto is_same_or_double = [](int a, int b) {
++    return a == b || a == 2 * b || b == 2 * a;
++  };
+   if (config.codec() == AudioCodec::kAAC &&
+-      2 * config.channels() == format.nChannels &&
+-      2 * config.samples_per_second() ==
+-          static_cast<int>(format.nSamplesPerSec)) {
++      is_same_or_double(config.channels(), format.nChannels) &&
++      is_same_or_double(config.samples_per_second(),
++                        static_cast<int>(format.nSamplesPerSec))) {
+     return true;
+   }
+ 
+@@ -81,6 +91,26 @@ bool CodecSupportsFormat(const AudioDecoderConfig& config,
+   return false;
+ }
+ 
++// The input without the ADTS header that some demuxers put in front of AAC. The
++// decoder is told to expect bare AAC, unless nothing but the headers describes
++// the sound, see GetAacAudioType().
++base::span<const uint8_t> GetPayload(const AudioDecoderConfig& config,
++                                     const DecoderBuffer& input) {
++  base::span<const uint8_t> data(input);
++  if (config.codec() != AudioCodec::kAAC || config.extra_data().empty() ||
++      data.size() < 7u || data[0] != 0xff || (data[1] & 0xf6) != 0xf0) {
++    return data;
++  }
++  const size_t frame_size = ((data[3] & 0x3u) << 11) | (data[4] << 3) |
++                            (data[5] >> 5);
++  // The header has a checksum if the last bit is 0.
++  const size_t header_size = (data[1] & 1) ? 7u : 9u;
++  if (frame_size != data.size() || frame_size <= header_size) {
++    return data;
++  }
++  return data.subspan(header_size);
++}
++
+ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
+     const AudioDecoderConfig& config) {
+   switch (config.codec()) {
+@@ -100,7 +130,9 @@ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
+ #endif
+ #if BUILDFLAG(USE_PROPRIETARY_CODECS)
+     case AudioCodec::kAAC:
+-      if (config.profile() == AudioCodecProfile::kXHE_AAC &&
++      // Zentrix has no AAC decoder of its own and uses the one of Windows,
++      // which only knows xHE-AAC since Windows 11 22H2.
++      if (config.profile() != AudioCodecProfile::kXHE_AAC ||
+           base::win::GetVersion() >= base::win::Version::WIN11_22H2) {
+         return MFT_REGISTER_TYPE_INFO{MFMediaType_Audio, MFAudioFormat_AAC};
+       }
+@@ -115,7 +147,9 @@ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
+   }
+ }
+ 
+-bool PopulateInputSample(IMFSample* sample, const DecoderBuffer& input) {
++bool PopulateInputSample(IMFSample* sample,
++                         const DecoderBuffer& input,
++                         base::span<const uint8_t> payload) {
+   Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+   HRESULT hr = sample->GetBufferByIndex(0, &buffer);
+   RETURN_ON_HR_FAILURE(hr, "Failed to get buffer from sample", false);
+@@ -131,11 +165,11 @@ bool PopulateInputSample(IMFSample* sample, const DecoderBuffer& input) {
+   auto destination = UNSAFE_BUFFERS(base::span(destination_ptr, max_length));
+ 
+   RETURN_ON_FAILURE(!current_length, "Input length is zero", false);
+-  RETURN_ON_FAILURE(input.size() <= max_length, "Input length is too long",
++  RETURN_ON_FAILURE(payload.size() <= max_length, "Input length is too long",
+                     false);
+-  destination.copy_prefix_from(input);
++  destination.copy_prefix_from(payload);
+ 
+-  hr = buffer->SetCurrentLength(input.size());
++  hr = buffer->SetCurrentLength(payload.size());
+   RETURN_ON_HR_FAILURE(hr, "Failed to set buffer length", false);
+ 
+   hr = buffer->Unlock();
+@@ -263,13 +297,14 @@ void MediaFoundationAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
+     has_reset_ = false;
+   }
+ 
+-  auto sample = CreateEmptySampleWithBuffer(buffer->size(), 0);
++  const base::span<const uint8_t> payload = GetPayload(config_, *buffer);
++  auto sample = CreateEmptySampleWithBuffer(payload.size(), 0);
+   if (!sample) {
+     std::move(decode_cb_bound).Run(DecoderStatus::Codes::kFailed);
+     return;
+   }
+ 
+-  if (!PopulateInputSample(sample.Get(), *buffer)) {
++  if (!PopulateInputSample(sample.Get(), *buffer, payload)) {
+     std::move(decode_cb_bound).Run(DecoderStatus::Codes::kFailed);
+     return;
+   }
+@@ -318,6 +353,7 @@ void MediaFoundationAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
+         discard_helper_->ProcessBuffers(current_buffer_time_info_, nullptr);
+     DCHECK(!result);
+   }
++  is_first_buffer_ = false;
+ 
+   std::move(decode_cb_bound).Run(OkStatus());
+ }
+@@ -397,8 +433,17 @@ HRESULT MediaFoundationAudioDecoder::ConfigureOutput() {
+   // configuration changed.
+   output_sample_.Reset();
+   Microsoft::WRL::ComPtr<IMFMediaType> output_type;
++  // AAC may come out with other numbers than the config has, but the same ones
++  // are better.
++  bool exact = config_.codec() == AudioCodec::kAAC;
+   for (uint32_t i = 0;; ++i) {
+-    RETURN_IF_FAILED(decoder_->GetOutputAvailableType(0, i, &output_type));
++    HRESULT type_hr = decoder_->GetOutputAvailableType(0, i, &output_type);
++    if (type_hr == MF_E_NO_MORE_TYPES && exact) {
++      exact = false;
++      i = 0;
++      type_hr = decoder_->GetOutputAvailableType(0, i, &output_type);
++    }
++    RETURN_IF_FAILED(type_hr);
+ 
+     GUID out_type;
+     RETURN_IF_FAILED(output_type->GetGUID(MF_MT_MAJOR_TYPE, &out_type));
+@@ -439,7 +484,7 @@ HRESULT MediaFoundationAudioDecoder::ConfigureOutput() {
+       UINT32 wave_format_size;
+       RETURN_IF_FAILED(MFCreateWaveFormatExFromMFMediaType(
+           output_type.Get(), &wave_format, &wave_format_size));
+-      if (CodecSupportsFormat(config_, *wave_format)) {
++      if (CodecSupportsFormat(config_, *wave_format, exact)) {
+         RETURN_IF_FAILED(decoder_->SetOutputType(0, output_type.Get(), 0));
+ 
+         MFT_OUTPUT_STREAM_INFO info = {0};
+@@ -600,6 +645,15 @@ MediaFoundationAudioDecoder::PumpOutput(PumpState pump_state) {
+   output_buffer->SetCurrentLength(0);
+   output_buffer->Unlock();
+ 
++  if (is_first_buffer_ && config_.codec() == AudioCodec::kAAC) {
++    // The decoder answers the very first buffer, so padding to discard belongs
++    // to the buffer it comes with and not to the one before.
++    discard_helper_ = std::make_unique<AudioDiscardHelper>(
++        sample_rate_, config_.codec_delay(), /*delayed_discard=*/false);
++    discard_helper_->Reset(config_.codec_delay());
++    is_first_buffer_ = false;
++  }
++
+   if (discard_helper_->ProcessBuffers(current_buffer_time_info_,
+                                       audio_buffer.get())) {
+     base::BindPostTaskToCurrentDefault(output_cb_).Run(std::move(audio_buffer));
+@@ -613,6 +667,7 @@ void MediaFoundationAudioDecoder::ResetTimestampState() {
+       std::make_unique<AudioDiscardHelper>(sample_rate_, config_.codec_delay(),
+                                            /*delayed_discard=*/true);
+   discard_helper_->Reset(config_.codec_delay());
++  is_first_buffer_ = true;
+ }
+ 
+ }  // namespace media
+diff --git a/media/filters/win/media_foundation_audio_decoder.h b/media/filters/win/media_foundation_audio_decoder.h
+index 5cff3a4..739b24a 100644
+--- a/media/filters/win/media_foundation_audio_decoder.h
++++ b/media/filters/win/media_foundation_audio_decoder.h
+@@ -107,6 +107,9 @@ class MEDIA_EXPORT MediaFoundationAudioDecoder : public AudioDecoder {
+ 
+   // Used to rest timestamp_helper_ after Reset() is called
+   bool has_reset_ = false;
++
++  // Whether the buffer being decoded is the first one for `discard_helper_`.
++  bool is_first_buffer_ = false;
+ };
+ 
+ }  // namespace media
 diff --git a/third_party/blink/common/features.cc b/third_party/blink/common/features.cc
 index 15463df..35b2310 100644
 --- a/third_party/blink/common/features.cc
@@ -86323,6 +86587,17 @@ index 71eb310..5d8bea7 100644
  
  }  // namespace
  
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/win/x64/libavcodec/codec_list.c b/third_party/ffmpeg/chromium/config/Chrome/win/x64/libavcodec/codec_list.c
+index fe5adb0..d59ad3f 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/win/x64/libavcodec/codec_list.c
++++ b/third_party/ffmpeg/chromium/config/Chrome/win/x64/libavcodec/codec_list.c
+@@ -1,6 +1,5 @@
+ static const FFCodec * const codec_list[] = {
+     &ff_h264_decoder,
+-    &ff_aac_decoder,
+     &ff_flac_decoder,
+     &ff_mp3_decoder,
+     &ff_vorbis_decoder,
 diff --git a/ui/base/resource/resource_bundle.cc b/ui/base/resource/resource_bundle.cc
 index 5816bce..f10a5e5 100644
 --- a/ui/base/resource/resource_bundle.cc
