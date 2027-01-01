@@ -101,6 +101,62 @@ onclick = () => {
 </script>'''
 
 
+MEDIA = Path(__file__).parent / 'media'
+
+# Plays a picture with a tone of 1000 Hz in several formats and tells what came
+# out. The WebM has always worked and shows that the page itself is right.
+CODECS = """<!doctype html><meta charset=utf-8><title>Codecs</title>
+<body style="background:#123;color:#fff;font:26px monospace"><pre id=out></pre><script>
+const pieces = 'video/mp4; codecs="avc1.64000c, mp4a.40.2"';
+const say = text => out.textContent += text + '\\n';
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const context = new AudioContext();
+async function listen(name, setUp, from = 0) {
+  const video = document.createElement('video');
+  video.width = 240; document.body.append(video);
+  const ear = new AnalyserNode(context, {fftSize: 8192, smoothingTimeConstant: 0});
+  try {
+    await setUp(video);
+    video.currentTime = from;
+    context.createMediaElementSource(video).connect(ear).connect(context.destination);
+    await Promise.race([video.play(), wait(5000).then(() => { throw Error('does not start') })]);
+    await wait(1500);
+    const bins = new Float32Array(ear.frequencyBinCount); ear.getFloatFrequencyData(bins);
+    const top = bins.indexOf(Math.max(...bins)), tone = Math.round(top * context.sampleRate / ear.fftSize);
+    const wave = new Float32Array(ear.fftSize); ear.getFloatTimeDomainData(wave);
+    const loud = Math.max(...wave), frames = video.getVideoPlaybackQuality().totalVideoFrames;
+    const good = Math.abs(tone - 1000) < 15 && loud > .02 && video.currentTime > from + 1;
+    say(`${good ? 'GOOD' : 'BAD '} ${name}: at ${video.currentTime.toFixed(2)} s, ${frames} frames, tone ${tone} Hz, loud ${loud.toFixed(3)}`);
+    await Promise.race([new Promise(done => video.onended = done), wait(6000)]);
+    say(`     ended ${video.ended} at ${video.currentTime.toFixed(2)} of ${video.duration.toFixed(2)} s`);
+  } catch (error) {
+    say(`BAD  ${name}: ${error.message} ${video.error ? video.error.message : ''}`);
+  }
+  video.pause();
+}
+const file = name => async video => { video.src = '/media/' + name; };
+const source = async video => {
+  const media = new MediaSource();
+  video.src = URL.createObjectURL(media);
+  await new Promise(done => media.onsourceopen = done);
+  const buffer = media.addSourceBuffer(pieces);
+  buffer.appendBuffer(await (await fetch('/media/pieces.mp4')).arrayBuffer());
+  await new Promise(done => buffer.onupdateend = done);
+  media.endOfStream();
+};
+(async () => {
+  await context.resume();
+  say('H.264 + AAC: ' + MediaSource.isTypeSupported(pieces));
+  await listen('WebM', file('plain.webm'));
+  await listen('MP4', file('plain.mp4'));
+  await listen('MP4 from 2 s', file('plain.mp4'), 2);
+  await listen('MP4 in pieces', source);
+  await listen('AAC alone', file('sound.aac'));
+  say('DONE');
+})();
+</script>"""
+
+
 class Site(BaseHTTPRequestHandler):
     ticks = []
 
@@ -148,6 +204,14 @@ class Site(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             except OSError:
                 pass
+            return
+        if self.path.startswith('/media/'):
+            file = MEDIA / Path(self.path).name
+            self.answer({'.mp4': 'video/mp4', '.webm': 'video/webm', '.aac': 'audio/aac'}[file.suffix],
+                        file.read_bytes())
+            return
+        if self.path.startswith('/codecs'):
+            self.answer('text/html; charset=utf-8', CODECS.encode())
             return
         if self.path.startswith('/cover'):
             # Wider than high, so that the middle has to be cut out.
@@ -1070,6 +1134,35 @@ onfocus = () => document.body.append('focus', document.createElement('br'));
     subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
 
 
+def look_at_codecs():
+    """Whether ordinary videos play."""
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-codecs"}', '--no-first-run',
+                      '--no-default-browser-check', '--lang=ru', '--start-maximized',
+                      '--autoplay-policy=no-user-gesture-required',
+                      f'http://127.0.0.1:{server.server_port}/codecs'])
+    shot('90-codecs', 45)
+
+
+def look_at_store():
+    """Taking an extension from Chrome's store."""
+    subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-store"}', '--no-first-run',
+                      '--no-default-browser-check', '--lang=ru', '--start-maximized',
+                      'https://chromewebstore.google.com/detail/jplgfhpmjnbigmhklmmbgecoobifkmpa'])
+    shot('95-store', 20)
+    button = find_color((11, 87, 208), (600, 100, pyautogui.size()[0], 600))
+    print('The button of the store:', button)
+    if button:
+        pyautogui.click(*button)
+        shot('96-asked', 8)
+        # The first button is the one that adds it.
+        pyautogui.hotkey('shift', 'tab')
+        shot('96a-chosen', .5)
+        pyautogui.hotkey('enter')
+        shot('97-added', 15)
+
+
 def look_at_players():
     """The player in the menu with real sites, and with the awkward cases."""
     server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
@@ -1309,6 +1402,12 @@ try:
     elif '--players' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_players()
+    elif '--codecs' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_at_codecs()
+    elif '--store' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_at_store()
     elif '--release' in sys.argv:
         # An older build takes the published one, from where everyone gets it.
         FOLDER.mkdir(parents=True, exist_ok=True)
