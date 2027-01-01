@@ -1153,9 +1153,9 @@ def look_at_store():
     shot('95-store', 20)
     width = pyautogui.size()[0]
     # The store offers Chrome first, over its own button.
-    pyautogui.click(width - 396, 340)
+    pyautogui.click(width - 315, 272)
     shot('95a-no-chrome', 2)
-    button = find_color((11, 87, 208), (width - 300, 380, width - 20, 436))
+    button = find_color((11, 87, 208), (width - 160, 300, width - 20, 350))
     if button:
         pyautogui.click(*button)
         shot('96-asked', 10)
