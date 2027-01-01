@@ -13030,10 +13030,10 @@ index 0000000..5ceb7a9
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_DOWNLOADS_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_favorites.cc b/chrome/browser/ui/views/zentrix/zentrix_favorites.cc
 new file mode 100644
-index 0000000..47ce81a
+index 0000000..e02e3d4
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_favorites.cc
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,957 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -13041,17 +13041,28 @@ index 0000000..47ce81a
 +#include "chrome/browser/ui/views/zentrix/zentrix_favorites.h"
 +
 +#include <algorithm>
++#include <limits>
 +#include <memory>
 +#include <string>
 +#include <utility>
 +#include <vector>
 +
 +#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/strings/string_util.h"
 +#include "base/strings/utf_string_conversions.h"
 +#include "base/task/single_thread_task_runner.h"
 +#include "cc/paint/paint_flags.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/ui/views/zentrix/zentrix_features.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
 +#include "components/bookmarks/browser/bookmark_node.h"
++#include "components/bookmarks/browser/bookmark_utils.h"
++#include "components/bookmarks/common/bookmark_metrics.h"
++#include "components/prefs/pref_service.h"
++#include "components/url_formatter/url_fixer.h"
++#include "components/url_formatter/url_formatter.h"
++#include "net/base/url_util.h"
 +#include "third_party/skia/include/core/SkPathBuilder.h"
 +#include "ui/base/metadata/metadata_impl_macros.h"
 +#include "ui/base/window_open_disposition_utils.h"
@@ -13059,6 +13070,9 @@ index 0000000..47ce81a
 +#include "ui/color/color_provider.h"
 +#include "ui/compositor/layer.h"
 +#include "ui/events/event_constants.h"
++#include "ui/events/event.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/gfx/animation/animation.h"
 +#include "ui/gfx/canvas.h"
 +#include "ui/gfx/font_list.h"
 +#include "ui/gfx/geometry/skia_conversions.h"
@@ -13067,12 +13081,19 @@ index 0000000..47ce81a
 +#include "ui/gfx/text_elider.h"
 +#include "ui/views/accessibility/view_accessibility.h"
 +#include "ui/views/controls/button/button.h"
++#include "ui/views/controls/focus_ring.h"
++#include "ui/views/controls/menu/menu_runner.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/controls/textfield/textfield_controller.h"
++#include "ui/views/focus/focus_manager.h"
++#include "ui/views/widget/widget.h"
 +
 +namespace zentrix {
 +
 +namespace {
 +
-+constexpr size_t kMaxItems = 7;
++// Two rows on a new tab, with the "+".
++constexpr size_t kMaxItems = 11;
 +constexpr int kItemWidth = 84;
 +constexpr int kItemHeight = 72;
 +constexpr int kItemGap = 4;
@@ -13084,50 +13105,88 @@ index 0000000..47ce81a
 +constexpr float kCornerRadius = 14;
 +constexpr float kPanelRadius = 22;
 +
-+class FavoriteView : public views::Button {
-+  METADATA_HEADER(FavoriteView, views::Button)
++constexpr int kEditorMaxWidth = 560;
++constexpr int kTitleWidth = 180;
++constexpr int kFieldHeight = 34;
++constexpr int kFieldGap = 10;
++constexpr int kButtonsTop = 44;
++constexpr int kButtonHeight = 28;
++
++constexpr base::TimeDelta kMakeRoomTime = base::Milliseconds(160);
++
++enum Command { kOpenInNewTab = 1, kEdit, kRemove };
++
++bool IsRussian() {
++  return base::StartsWith(g_browser_process->GetApplicationLocale(), "ru");
++}
++
++Palette GetViewPalette(const views::View* view) {
++  return GetPalette(view->GetColorProvider()->GetColor(ui::kColorFrameActive));
++}
++
++// What a person types as the address of a site, or an empty one.
++GURL ReadAddress(std::u16string_view typed) {
++  std::string text = base::UTF16ToUTF8(
++      base::TrimWhitespace(typed, base::TRIM_ALL));
++  if (text.empty() || text.find(' ') != std::string::npos) {
++    return GURL();
++  }
++  const bool has_scheme = text.find("://") != std::string::npos;
++  GURL url = url_formatter::FixupURL(text);
++  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
++    // Pages of the browser itself can stand here too.
++    return url.is_valid() && has_scheme && url.SchemeIs("chrome") ? url
++                                                                  : GURL();
++  }
++  const bool local = net::IsLocalhost(url) || url.HostIsIPAddress();
++  if (!local && url.host().find('.') == std::string::npos) {
++    return GURL();
++  }
++  if (!has_scheme && !local && !url.has_port()) {
++    GURL::Replacements secure;
++    secure.SetSchemeStr("https");
++    url = url.ReplaceComponents(secure);
++  }
++  return url;
++}
++
++// The name that stands under the icon when nobody has given one.
++std::u16string GetSiteName(const GURL& url) {
++  return url_formatter::FormatUrl(
++      url.GetWithEmptyPath(),
++      url_formatter::kFormatUrlOmitDefaults |
++          url_formatter::kFormatUrlOmitHTTPS |
++          url_formatter::kFormatUrlOmitTrivialSubdomains |
++          url_formatter::kFormatUrlOmitTrailingSlashOnBareHostname,
++      base::UnescapeRule::NORMAL, nullptr, nullptr, nullptr);
++}
++
++// What the tiles have in common: a light plate under the mouse, and a name.
++class BaseTile : public views::Button {
++  METADATA_HEADER(BaseTile, views::Button)
 +
 + public:
-+  FavoriteView(std::u16string title,
-+               const gfx::Image& icon,
-+               PressedCallback pressed)
-+      : views::Button(std::move(pressed)),
-+        title_(std::move(title)),
-+        icon_(icon.AsImageSkia()) {
++  BaseTile(std::u16string title, PressedCallback pressed)
++      : views::Button(std::move(pressed)), title_(std::move(title)) {
 +    GetViewAccessibility().SetName(title_);
 +    SetTooltipText(title_);
 +    SetFocusBehavior(FocusBehavior::ALWAYS);
-+    SetTriggerableEventFlags(ui::EF_LEFT_MOUSE_BUTTON |
-+                             ui::EF_MIDDLE_MOUSE_BUTTON);
 +  }
 +
 +  // views::Button:
 +  void PaintButtonContents(gfx::Canvas* canvas) override {
-+    const Palette palette =
-+        GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
-+    const bool lit = GetState() == STATE_HOVERED ||
-+                     GetState() == STATE_PRESSED || HasFocus();
-+    cc::PaintFlags flags;
-+    flags.setAntiAlias(true);
++    const Palette palette = GetViewPalette(this);
++    const bool lit = IsLit();
 +    if (lit) {
++      cc::PaintFlags flags;
++      flags.setAntiAlias(true);
 +      flags.setColor(SkColorSetA(palette.text, 0x22));
 +      canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kCornerRadius, flags);
 +    }
-+    const int left = (width() - kIconSize) / 2;
-+    if (icon_.isNull()) {
-+      // No picture has been saved for the site: its first letter in a circle.
-+      flags.setColor(SkColorSetA(palette.text, 0x33));
-+      canvas->DrawCircle(
-+          gfx::PointF(width() / 2.f, kIconTop + kIconSize / 2.f),
-+          kIconSize / 2.f, flags);
-+      canvas->DrawStringRectWithFlags(
-+          title_.substr(0, 1), gfx::FontList(), palette.edge,
-+          gfx::Rect(left, kIconTop, kIconSize, kIconSize),
-+          gfx::Canvas::TEXT_ALIGN_CENTER);
-+    } else {
-+      canvas->DrawImageInt(icon_, 0, 0, icon_.width(), icon_.height(), left,
-+                           kIconTop, kIconSize, kIconSize, /*filter=*/true);
-+    }
++    PaintIcon(canvas,
++              gfx::Rect((width() - kIconSize) / 2, kIconTop, kIconSize,
++                        kIconSize),
++              palette, lit);
 +    const gfx::FontList fonts;
 +    canvas->DrawStringRectWithFlags(
 +        gfx::ElideText(title_, fonts, width() - 8, gfx::ELIDE_TAIL), fonts,
@@ -13146,12 +13205,78 @@ index 0000000..47ce81a
 +    SchedulePaint();
 +  }
 +
-+ private:
++ protected:
++  virtual bool IsLit() const {
++    return GetState() == STATE_HOVERED || GetState() == STATE_PRESSED ||
++           HasFocus();
++  }
++  virtual void PaintIcon(gfx::Canvas* canvas,
++                         const gfx::Rect& place,
++                         const Palette& palette,
++                         bool lit) = 0;
++
 +  const std::u16string title_;
-+  const gfx::ImageSkia icon_;
 +};
 +
-+BEGIN_METADATA(FavoriteView)
++BEGIN_METADATA(BaseTile)
++END_METADATA
++
++// A word that can be pressed, under the fields.
++class WordButton : public views::Button {
++  METADATA_HEADER(WordButton, views::Button)
++
++ public:
++  WordButton(std::u16string text, bool main, PressedCallback pressed)
++      : views::Button(std::move(pressed)), text_(std::move(text)), main_(main) {
++    GetViewAccessibility().SetName(text_);
++    SetFocusBehavior(FocusBehavior::ALWAYS);
++    views::FocusRing::Remove(this);
++  }
++
++  int GetWantedWidth() const {
++    return gfx::Canvas::GetStringWidth(text_, gfx::FontList()) + 28;
++  }
++
++  // views::Button:
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const Palette palette = GetViewPalette(this);
++    const bool lit = GetState() == STATE_HOVERED ||
++                     GetState() == STATE_PRESSED || HasFocus();
++    gfx::RectF plate(GetLocalBounds());
++    plate.Inset(.75f);
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    if (lit) {
++      flags.setColor(SkColorSetA(palette.text, 0x22));
++      canvas->DrawRoundRect(plate, plate.height() / 2, flags);
++    }
++    if (main_) {
++      flags.setStyle(cc::PaintFlags::kStroke_Style);
++      flags.setStrokeWidth(1.5f);
++      flags.setColor(palette.edge);
++      canvas->DrawRoundRect(plate, plate.height() / 2, flags);
++    }
++    canvas->DrawStringRectWithFlags(
++        text_, gfx::FontList(), lit || main_ ? palette.edge : palette.text,
++        GetLocalBounds(), gfx::Canvas::TEXT_ALIGN_CENTER);
++  }
++
++  void OnFocus() override {
++    views::Button::OnFocus();
++    SchedulePaint();
++  }
++
++  void OnBlur() override {
++    views::Button::OnBlur();
++    SchedulePaint();
++  }
++
++ private:
++  const std::u16string text_;
++  const bool main_;
++};
++
++BEGIN_METADATA(WordButton)
 +END_METADATA
 +
 +void CollectUrls(const bookmarks::BookmarkNode* folder,
@@ -13171,11 +13296,295 @@ index 0000000..47ce81a
 +
 +}  // namespace
 +
++class FavoritesView::Tile : public BaseTile {
++  METADATA_HEADER(Tile, BaseTile)
++
++ public:
++  Tile(FavoritesView* row,
++       int64_t id,
++       std::u16string title,
++       const gfx::Image& icon,
++       PressedCallback pressed)
++      : BaseTile(std::move(title), std::move(pressed)),
++        row_(row),
++        id_(id),
++        icon_(icon.AsImageSkia()) {
++    SetTriggerableEventFlags(ui::EF_LEFT_MOUSE_BUTTON |
++                             ui::EF_MIDDLE_MOUSE_BUTTON);
++    set_context_menu_controller(row);
++  }
++
++  int64_t id() const { return id_; }
++
++  // BaseTile:
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    pressed_at_ = event.location();
++    return BaseTile::OnMousePressed(event);
++  }
++
++  bool OnMouseDragged(const ui::MouseEvent& event) override {
++    if (!dragging_ && event.IsOnlyLeftMouseButton() &&
++        ExceededDragThreshold(event.location() - pressed_at_)) {
++      dragging_ = true;
++      row_->StartDrag(this);
++    }
++    if (!dragging_) {
++      return BaseTile::OnMouseDragged(event);
++    }
++    // The view itself moves, so the event has to be seen from the row.
++    row_->DragTo(origin() + (event.location() - pressed_at_) +
++                 gfx::Vector2d(width() / 2, height() / 2));
++    return true;
++  }
++
++  void OnMouseReleased(const ui::MouseEvent& event) override {
++    if (!dragging_) {
++      BaseTile::OnMouseReleased(event);
++      return;
++    }
++    dragging_ = false;
++    SetState(STATE_NORMAL);
++    row_->EndDrag(/*keep=*/true);
++  }
++
++  void OnMouseCaptureLost() override {
++    if (dragging_) {
++      dragging_ = false;
++      SetState(STATE_NORMAL);
++      row_->EndDrag(/*keep=*/false);
++      return;
++    }
++    BaseTile::OnMouseCaptureLost();
++  }
++
++ protected:
++  bool IsLit() const override { return dragging_ || BaseTile::IsLit(); }
++
++  void PaintIcon(gfx::Canvas* canvas,
++                 const gfx::Rect& place,
++                 const Palette& palette,
++                 bool lit) override {
++    if (!icon_.isNull()) {
++      canvas->DrawImageInt(icon_, 0, 0, icon_.width(), icon_.height(),
++                           place.x(), place.y(), place.width(), place.height(),
++                           /*filter=*/true);
++      return;
++    }
++    // No picture has been saved for the site: its first letter in a circle.
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(SkColorSetA(palette.text, 0x33));
++    canvas->DrawCircle(gfx::PointF(place.CenterPoint()), kIconSize / 2.f,
++                       flags);
++    canvas->DrawStringRectWithFlags(title_.substr(0, 1), gfx::FontList(),
++                                    palette.edge, place,
++                                    gfx::Canvas::TEXT_ALIGN_CENTER);
++  }
++
++ private:
++  const raw_ptr<FavoritesView> row_;
++  const int64_t id_;
++  const gfx::ImageSkia icon_;
++  gfx::Point pressed_at_;
++  bool dragging_ = false;
++};
++
++BEGIN_METADATA(FavoritesView, Tile)
++END_METADATA
++
++class FavoritesView::PlusTile : public BaseTile {
++  METADATA_HEADER(PlusTile, BaseTile)
++
++ public:
++  explicit PlusTile(PressedCallback pressed)
++      : BaseTile(IsRussian() ? u"Добавить" : u"Add", std::move(pressed)) {
++    SetTooltipText(IsRussian() ? u"Добавить сайт в этот ряд"
++                               : u"Add a site to this row");
++  }
++
++ protected:
++  void PaintIcon(gfx::Canvas* canvas,
++                 const gfx::Rect& place,
++                 const Palette& palette,
++                 bool lit) override {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setStyle(cc::PaintFlags::kStroke_Style);
++    flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
++    flags.setStrokeWidth(1.5f);
++    flags.setColor(lit ? palette.edge : palette.text);
++    const gfx::PointF middle(place.CenterPoint());
++    canvas->DrawCircle(middle, kIconSize / 2.f - .75f, flags);
++    constexpr float kArm = 4.5f;
++    canvas->DrawLine(middle - gfx::Vector2dF(kArm, 0),
++                     middle + gfx::Vector2dF(kArm, 0), flags);
++    canvas->DrawLine(middle - gfx::Vector2dF(0, kArm),
++                     middle + gfx::Vector2dF(0, kArm), flags);
++  }
++};
++
++BEGIN_METADATA(FavoritesView, PlusTile)
++END_METADATA
++
++// Two fields in the place of the row: the address and the name.
++class FavoritesView::Editor : public views::View,
++                              public views::TextfieldController,
++                              public views::FocusChangeListener {
++  METADATA_HEADER(Editor, views::View)
++
++ public:
++  Editor(FavoritesView* row,
++         bool is_new,
++         const std::u16string& url,
++         const std::u16string& title)
++      : row_(row) {
++    const bool russian = IsRussian();
++    address_ = AddField(russian ? u"Адрес сайта" : u"Address of the site", url);
++    title_ = AddField(russian ? u"Название" : u"Name", title);
++    cancel_ = AddChildView(std::make_unique<WordButton>(
++        russian ? u"Отмена" : u"Cancel", /*main=*/false,
++        base::BindRepeating(&FavoritesView::FinishEditor,
++                            base::Unretained(row))));
++    save_ = AddChildView(std::make_unique<WordButton>(
++        is_new ? (russian ? u"Добавить" : u"Add")
++               : (russian ? u"Сохранить" : u"Save"),
++        /*main=*/true,
++        base::BindRepeating(&Editor::Save, base::Unretained(this))));
++  }
++
++  void Start() {
++    address_->RequestFocus();
++    address_->SelectAll(false);
++  }
++
++  // views::View:
++  void Layout(PassKey) override {
++    address_->SetBounds(kFieldPadding, 1,
++                        width() - kTitleWidth - kFieldGap - 2 * kFieldPadding,
++                        kFieldHeight - 2);
++    title_->SetBounds(width() - kTitleWidth + kFieldPadding, 1,
++                      kTitleWidth - 2 * kFieldPadding, kFieldHeight - 2);
++    int right = width();
++    for (WordButton* button : {save_.get(), cancel_.get()}) {
++      const int wanted = button->GetWantedWidth();
++      button->SetBounds(right - wanted, kButtonsTop, wanted, kButtonHeight);
++      right -= wanted + 6;
++    }
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    const Palette palette = GetViewPalette(this);
++    for (const views::Textfield* field : {address_.get(), title_.get()}) {
++      gfx::RectF frame(field->bounds());
++      frame.Outset(gfx::OutsetsF::VH(.25f, kFieldPadding - .75f));
++      cc::PaintFlags flags;
++      flags.setAntiAlias(true);
++      flags.setStyle(cc::PaintFlags::kStroke_Style);
++      flags.setStrokeWidth(field->HasFocus() ? 1.5f : 1.f);
++      flags.setColor(field->HasFocus() ? palette.edge
++                                       : SkColorSetA(palette.text, 0x60));
++      canvas->DrawRoundRect(frame, frame.height() / 2, flags);
++    }
++    if (wrong_) {
++      canvas->DrawStringRectWithFlags(
++          IsRussian() ? u"Не похоже на адрес. Пример: youtube.com"
++                      : u"Not an address. Example: youtube.com",
++          gfx::FontList(), palette.edge,
++          gfx::Rect(kFieldPadding, kButtonsTop, cancel_->x() - kFieldPadding,
++                    kButtonHeight),
++          gfx::Canvas::TEXT_ALIGN_LEFT);
++    }
++  }
++
++  void AddedToWidget() override {
++    focus_changes_.Observe(GetFocusManager());
++  }
++
++  void RemovedFromWidget() override { focus_changes_.Reset(); }
++
++  // views::FocusChangeListener:
++  void OnDidChangeFocus(views::View* before, views::View* now) override {
++    SchedulePaint();
++  }
++
++  // views::TextfieldController:
++  void ContentsChanged(views::Textfield* sender,
++                       const std::u16string& contents) override {
++    if (wrong_) {
++      wrong_ = false;
++      SchedulePaint();
++    }
++  }
++
++  bool HandleKeyEvent(views::Textfield* sender,
++                      const ui::KeyEvent& event) override {
++    if (event.type() != ui::EventType::kKeyPressed) {
++      return false;
++    }
++    if (event.key_code() == ui::VKEY_RETURN) {
++      Save();
++      return true;
++    }
++    if (event.key_code() == ui::VKEY_ESCAPE) {
++      row_->FinishEditor();
++      return true;
++    }
++    return false;
++  }
++
++ private:
++  static constexpr int kFieldPadding = 14;
++
++  views::Textfield* AddField(const std::u16string& name,
++                             const std::u16string& text) {
++    auto* field = AddChildView(std::make_unique<views::Textfield>());
++    field->SetController(this);
++    field->SetBackgroundEnabled(false);
++    field->SetBorder(nullptr);
++    views::FocusRing::Remove(field);
++    field->SetPlaceholderText(name);
++    field->GetViewAccessibility().SetName(name);
++    field->SetText(text);
++    return field;
++  }
++
++  void Save() {
++    const GURL url = ReadAddress(address_->GetText());
++    if (!url.is_valid()) {
++      wrong_ = true;
++      address_->RequestFocus();
++      SchedulePaint();
++      return;
++    }
++    // This view is gone afterwards.
++    row_->Save(url, std::u16string(base::TrimWhitespace(title_->GetText(),
++                                                        base::TRIM_ALL)));
++  }
++
++  const raw_ptr<FavoritesView> row_;
++  raw_ptr<views::Textfield> address_ = nullptr;
++  raw_ptr<views::Textfield> title_ = nullptr;
++  raw_ptr<WordButton> cancel_ = nullptr;
++  raw_ptr<WordButton> save_ = nullptr;
++  bool wrong_ = false;
++  base::ScopedObservation<views::FocusManager, views::FocusChangeListener>
++      focus_changes_{this};
++};
++
++BEGIN_METADATA(FavoritesView, Editor)
++END_METADATA
++
++FavoritesView::Callbacks::Callbacks() = default;
++FavoritesView::Callbacks::Callbacks(Callbacks&&) = default;
++FavoritesView::Callbacks::~Callbacks() = default;
++
 +FavoritesView::FavoritesView(bookmarks::BookmarkModel* model,
-+                             OpenCallback open)
-+    : model_(model), open_(std::move(open)) {
++                             Callbacks callbacks)
++    : model_(model), callbacks_(std::move(callbacks)) {
 +  SetPaintToLayer();
 +  layer()->SetFillsBoundsOpaquely(false);
++  plus_ = AddChildView(std::make_unique<PlusTile>(base::BindRepeating(
++      &FavoritesView::OnPlusPressed, base::Unretained(this))));
 +  if (model_) {
 +    observation_.Observe(model_.get());
 +    Rebuild();
@@ -13193,17 +13602,50 @@ index 0000000..47ce81a
 +  SchedulePaint();
 +}
 +
++int FavoritesView::GetColumns(int width) const {
++  return std::max(1,
++                  (width - 2 * kPadding + kItemGap) / (kItemWidth + kItemGap));
++}
++
++int FavoritesView::GetWantedHeight(int width, int max_height) const {
++  const int one = kItemHeight + 2 * kPadding;
++  const int two = one + kItemGap + kItemHeight;
++  const bool needs_two =
++      !editor_ && static_cast<int>(tiles_.size()) + 1 > GetColumns(width);
++  return needs_two && two <= max_height ? two : one;
++}
++
++size_t FavoritesView::GetShownCount() const {
++  const int rows = std::max(
++      1, (height() - 2 * kPadding + kItemGap) / (kItemHeight + kItemGap));
++  return std::min<size_t>(tiles_.size(), rows * GetColumns(width()) - 1);
++}
++
++gfx::Rect FavoritesView::GetSlot(size_t index) const {
++  const int columns = GetColumns(width());
++  const int in_row = std::min<int>(columns, GetShownCount() + 1);
++  const int row_width = in_row * (kItemWidth + kItemGap) - kItemGap;
++  const int left = centered_ ? (width() - row_width) / 2 : kPadding;
++  return gfx::Rect(
++      left + static_cast<int>(index) % columns * (kItemWidth + kItemGap),
++      kPadding + static_cast<int>(index) / columns * (kItemHeight + kItemGap),
++      kItemWidth, kItemHeight);
++}
++
 +void FavoritesView::Layout(PassKey) {
-+  const int count = children().size();
-+  const int fits = std::max(
-+      0, (width() - 2 * kPadding + kItemGap) / (kItemWidth + kItemGap));
-+  const int shown = std::min(count, fits);
-+  const int row = shown * (kItemWidth + kItemGap) - kItemGap;
-+  int x = centered_ ? (width() - row) / 2 : kPadding;
-+  for (int i = 0; i < count; ++i) {
-+    children()[i]->SetVisible(i < shown);
-+    children()[i]->SetBounds(x, kPadding, kItemWidth, kItemHeight);
-+    x += kItemWidth + kItemGap;
++  const size_t shown = GetShownCount();
++  for (size_t i = 0; i < tiles_.size(); ++i) {
++    tiles_[i]->SetVisible(!editor_ && i < shown);
++    if (tiles_[i] != dragged_ && !animator_.IsAnimating(tiles_[i].get())) {
++      tiles_[i]->SetBoundsRect(GetSlot(i));
++    }
++  }
++  plus_->SetVisible(!editor_ && model_ && model_->loaded());
++  plus_->SetBoundsRect(GetSlot(shown));
++  if (editor_) {
++    const int wanted = std::min(kEditorMaxWidth, width() - 2 * kPadding);
++    editor_->SetBounds(centered_ ? (width() - wanted) / 2 : kPadding, kPadding,
++                       wanted, kItemHeight);
 +  }
 +}
 +
@@ -13211,17 +13653,241 @@ index 0000000..47ce81a
 +  if (centered_) {
 +    return;
 +  }
-+  const Palette palette =
-+      GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
 +  cc::PaintFlags flags;
 +  flags.setAntiAlias(true);
-+  flags.setColor(palette.background);
++  flags.setColor(GetViewPalette(this).background);
 +  // Only the corner that hangs over the page is round.
 +  SkRRect panel;
 +  const SkVector radii[4] = {
 +      {0, 0}, {0, 0}, {kPanelRadius, kPanelRadius}, {0, 0}};
 +  panel.setRectRadii(gfx::RectToSkRect(GetLocalBounds()), radii);
 +  canvas->sk_canvas()->drawRRect(panel, flags);
++}
++
++views::View::Views FavoritesView::GetChildrenInZOrder() {
++  Views views = views::View::GetChildrenInZOrder();
++  // The one in the hand passes over the others.
++  const auto found = std::ranges::find(views, dragged_.get());
++  if (dragged_ && found != views.end()) {
++    std::rotate(found, found + 1, views.end());
++  }
++  return views;
++}
++
++void FavoritesView::VisibilityChanged(views::View* starting_from,
++                                      bool is_visible) {
++  if (!is_visible && editor_) {
++    // Not in the middle of a change of the views.
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(
++                       [](base::WeakPtr<FavoritesView> row) {
++                         if (row && !row->GetVisible()) {
++                           row->CloseEditor();
++                         }
++                       },
++                       weak_factory_.GetWeakPtr()));
++  }
++}
++
++void FavoritesView::ShowContextMenuForViewImpl(
++    views::View* source,
++    const gfx::Point& point,
++    ui::mojom::MenuSourceType source_type) {
++  const auto tile = std::ranges::find(tiles_, source);
++  if (tile == tiles_.end() || dragged_) {
++    return;
++  }
++  menu_id_ = (*tile)->id();
++  const bool russian = IsRussian();
++  menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  menu_model_->AddItem(kOpenInNewTab, russian ? u"Открыть в новой вкладке"
++                                              : u"Open in a new tab");
++  menu_model_->AddItem(kEdit, russian ? u"Изменить" : u"Change");
++  // It is a bookmark, and it goes away everywhere.
++  menu_model_->AddItem(kRemove,
++                       russian ? u"Удалить закладку" : u"Delete the bookmark");
++  menu_runner_ = std::make_unique<views::MenuRunner>(
++      menu_model_.get(), views::MenuRunner::CONTEXT_MENU);
++  menu_runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(point, gfx::Size()),
++                          views::MenuAnchorPosition::kTopLeft, source_type);
++}
++
++void FavoritesView::ExecuteCommand(int command_id, int event_flags) {
++  const bookmarks::BookmarkNode* node =
++      model_ ? bookmarks::GetBookmarkNodeByID(model_, menu_id_) : nullptr;
++  if (!node || !node->is_url()) {
++    return;
++  }
++  switch (command_id) {
++    case kOpenInNewTab:
++      callbacks_.open.Run(
++          node->url(), ui::mojom::WindowOpenDisposition::kNewBackgroundTab);
++      break;
++    case kEdit:
++      OpenEditor(node->id(), base::UTF8ToUTF16(node->url().spec()),
++                 node->GetTitle());
++      break;
++    case kRemove:
++      model_->Remove(node, bookmarks::metrics::BookmarkEditSource::kUser,
++                     FROM_HERE);
++      break;
++  }
++}
++
++void FavoritesView::StartDrag(Tile* tile) {
++  const auto found = std::ranges::find(tiles_, tile);
++  if (found == tiles_.end()) {
++    return;
++  }
++  dragged_ = tile;
++  dragged_from_ = found - tiles_.begin();
++  const bool moves = gfx::Animation::ShouldRenderRichAnimation() &&
++                     g_browser_process->local_state()->GetBoolean(kMotionPref);
++  animator_.SetAnimationDuration(moves ? kMakeRoomTime : base::TimeDelta());
++}
++
++void FavoritesView::DragTo(const gfx::Point& middle) {
++  if (!dragged_) {
++    return;
++  }
++  gfx::Rect place(middle - gfx::Vector2d(kItemWidth / 2, kItemHeight / 2),
++                  gfx::Size(kItemWidth, kItemHeight));
++  place.AdjustToFit(GetLocalBounds());
++  dragged_->SetBoundsRect(place);
++
++  size_t nearest = 0;
++  int distance = std::numeric_limits<int>::max();
++  for (size_t i = 0; i < GetShownCount(); ++i) {
++    const int way =
++        (GetSlot(i).CenterPoint() - place.CenterPoint()).LengthSquared();
++    if (way < distance) {
++      distance = way;
++      nearest = i;
++    }
++  }
++  const size_t now = std::ranges::find(tiles_, dragged_) - tiles_.begin();
++  if (nearest != now) {
++    const raw_ptr<Tile> tile = tiles_[now];
++    tiles_.erase(tiles_.begin() + now);
++    tiles_.insert(tiles_.begin() + nearest, tile);
++    for (size_t i = 0; i < GetShownCount(); ++i) {
++      if (tiles_[i] != dragged_ &&
++          animator_.GetTargetBounds(tiles_[i].get()) != GetSlot(i)) {
++        animator_.AnimateViewTo(tiles_[i].get(), GetSlot(i));
++      }
++    }
++  }
++  SchedulePaint();
++}
++
++void FavoritesView::EndDrag(bool keep) {
++  if (!dragged_) {
++    return;
++  }
++  const size_t now = std::ranges::find(tiles_, dragged_) - tiles_.begin();
++  const raw_ptr<Tile> tile = tiles_[now];
++  dragged_ = nullptr;
++  if (!keep) {
++    tiles_.erase(tiles_.begin() + now);
++    tiles_.insert(tiles_.begin() + dragged_from_, tile);
++  } else if (now != dragged_from_ && model_) {
++    // Next to its new neighbor, which may be in another folder.
++    const bookmarks::BookmarkNode* node =
++        bookmarks::GetBookmarkNodeByID(model_, tile->id());
++    const bookmarks::BookmarkNode* neighbor = bookmarks::GetBookmarkNodeByID(
++        model_, tiles_[now > 0 ? now - 1 : 1]->id());
++    if (node && neighbor) {
++      const bookmarks::BookmarkNode* folder = neighbor->parent();
++      model_->Move(node, folder,
++                   *folder->GetIndexOf(neighbor) + (now > 0 ? 1 : 0));
++    }
++  }
++  for (size_t i = 0; i < GetShownCount(); ++i) {
++    animator_.AnimateViewTo(tiles_[i].get(), GetSlot(i));
++  }
++  if (std::exchange(rebuild_after_drag_, false)) {
++    PostRebuild();
++  }
++}
++
++void FavoritesView::OnPlusPressed() {
++  const auto [url, title] = callbacks_.get_page.Run();
++  const bool is_offered =
++      url.SchemeIsHTTPOrHTTPS() && model_ && model_->GetNodesByURL(url).empty();
++  OpenEditor(0, is_offered ? base::UTF8ToUTF16(url.spec()) : std::u16string(),
++             is_offered ? title : std::u16string());
++}
++
++void FavoritesView::OpenEditor(int64_t id,
++                               const std::u16string& url,
++                               const std::u16string& title) {
++  if (editor_) {
++    return;
++  }
++  edited_id_ = id;
++  editor_ = AddChildView(std::make_unique<Editor>(this, id == 0, url, title));
++  // Before the button with the focus disappears.
++  editor_->Start();
++  InvalidateLayout();
++  callbacks_.resized.Run();
++}
++
++void FavoritesView::Save(const GURL& url, const std::u16string& given_title) {
++  if (!model_ || !model_->loaded()) {
++    FinishEditor();
++    return;
++  }
++  const std::u16string title =
++      given_title.empty() ? GetSiteName(url) : given_title;
++  constexpr auto kUser = bookmarks::metrics::BookmarkEditSource::kUser;
++  if (edited_id_) {
++    if (const bookmarks::BookmarkNode* node =
++            bookmarks::GetBookmarkNodeByID(model_, edited_id_)) {
++      model_->SetTitle(node, title, kUser);
++      if (node->url() != url) {
++        model_->SetURL(node, url, kUser);
++      }
++    }
++  } else {
++    // After the last one that stands here. Without a free place it takes the
++    // last one, or it would not be seen.
++    const bookmarks::BookmarkNode* folder = model_->account_bookmark_bar_node();
++    if (!folder) {
++      folder = model_->bookmark_bar_node();
++    }
++    size_t index = folder->children().size();
++    const size_t shown = GetShownCount();
++    const bool is_full = shown == kMaxItems || shown < tiles_.size();
++    for (size_t i = shown; i-- > 0;) {
++      const bookmarks::BookmarkNode* node =
++          bookmarks::GetBookmarkNodeByID(model_, tiles_[i]->id());
++      if (node && node->parent() == folder) {
++        index = *folder->GetIndexOf(node) + (is_full && i + 1 == shown ? 0 : 1);
++        break;
++      }
++    }
++    model_->AddNewURL(folder, index, title, url);
++  }
++  FinishEditor();
++}
++
++void FavoritesView::FinishEditor() {
++  callbacks_.edited.Run();
++  CloseEditor();
++}
++
++void FavoritesView::CloseEditor() {
++  if (!editor_) {
++    return;
++  }
++  // A button of the editor may be what calls this.
++  views::View* editor = std::exchange(editor_, nullptr);
++  editor->SetVisible(false);
++  base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(
++      FROM_HERE, RemoveChildViewT(editor));
++  edited_id_ = 0;
++  InvalidateLayout();
++  callbacks_.resized.Run();
 +}
 +
 +void FavoritesView::BookmarkModelChanged() {
@@ -13247,7 +13913,20 @@ index 0000000..47ce81a
 +void FavoritesView::BookmarkModelBeingDeleted() {
 +  observation_.Reset();
 +  model_ = nullptr;
-+  RemoveAllChildViews();
++  menu_runner_.reset();
++  RemoveTiles();
++}
++
++void FavoritesView::RemoveTiles() {
++  animator_.Cancel();
++  dragged_ = nullptr;
++  std::vector<raw_ptr<Tile>> tiles = std::move(tiles_);
++  tiles_.clear();
++  while (!tiles.empty()) {
++    Tile* tile = tiles.back();
++    tiles.pop_back();
++    RemoveChildViewT(tile);
++  }
 +}
 +
 +void FavoritesView::Rebuild() {
@@ -13255,7 +13934,28 @@ index 0000000..47ce81a
 +  if (!model_ || !model_->loaded()) {
 +    return;
 +  }
-+  RemoveAllChildViews();
++  if (dragged_) {
++    rebuild_after_drag_ = true;
++    return;
++  }
++  if (animator_.IsAnimating()) {
++    // They come to rest first.
++    rebuild_posted_ = true;
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE,
++        base::BindOnce(&FavoritesView::Rebuild, weak_factory_.GetWeakPtr()),
++        kMakeRoomTime);
++    return;
++  }
++  // The one with the focus keeps it, or the line would close.
++  int64_t focused = 0;
++  for (Tile* tile : tiles_) {
++    if (tile->HasFocus()) {
++      focused = tile->id();
++      plus_->RequestFocus();
++    }
++  }
++  RemoveTiles();
 +  std::vector<const bookmarks::BookmarkNode*> nodes;
 +  CollectUrls(model_->account_bookmark_bar_node(), nodes);
 +  CollectUrls(model_->bookmark_bar_node(), nodes);
@@ -13264,19 +13964,27 @@ index 0000000..47ce81a
 +  for (const bookmarks::BookmarkNode* node : nodes) {
 +    std::u16string title = node->GetTitle();
 +    if (title.empty()) {
-+      title = base::UTF8ToUTF16(node->url().host());
++      title = GetSiteName(node->url());
 +    }
-+    AddChildView(std::make_unique<FavoriteView>(
-+        std::move(title), model_->GetFavicon(node),
-+        base::BindRepeating(
-+            [](const OpenCallback& open, const GURL& url,
-+               const ui::Event& event) {
-+              open.Run(url, ui::DispositionFromEventFlags(event.flags()));
-+            },
-+            open_, node->url())));
++    // In front of the "+", also for the Tab key.
++    tiles_.push_back(AddChildViewAt(
++        std::make_unique<Tile>(
++            this, node->id(), std::move(title), model_->GetFavicon(node),
++            base::BindRepeating(
++                [](FavoritesView* row, const GURL& url,
++                   const ui::Event& event) {
++                  row->callbacks_.open.Run(
++                      url, ui::DispositionFromEventFlags(event.flags()));
++                },
++                base::Unretained(this), node->url())),
++        tiles_.size()));
++    if (node->id() == focused) {
++      tiles_.back()->RequestFocus();
++    }
 +  }
 +  InvalidateLayout();
 +  SchedulePaint();
++  callbacks_.resized.Run();
 +}
 +
 +BEGIN_METADATA(FavoritesView)
@@ -13285,16 +13993,23 @@ index 0000000..47ce81a
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_favorites.h b/chrome/browser/ui/views/zentrix/zentrix_favorites.h
 new file mode 100644
-index 0000000..cbdde57
+index 0000000..404ae9f
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_favorites.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,146 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_FAVORITES_H_
 +#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_FAVORITES_H_
++
++#include <stdint.h>
++
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
 +
 +#include "base/functional/callback.h"
 +#include "base/memory/raw_ptr.h"
@@ -13303,49 +14018,122 @@ index 0000000..cbdde57
 +#include "components/bookmarks/browser/base_bookmark_model_observer.h"
 +#include "components/bookmarks/browser/bookmark_model.h"
 +#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/mojom/menu_source_type.mojom-forward.h"
 +#include "ui/base/mojom/window_open_disposition.mojom-shared.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/views/animation/bounds_animator.h"
++#include "ui/views/context_menu_controller.h"
 +#include "ui/views/view.h"
 +#include "url/gurl.h"
 +
++namespace views {
++class MenuRunner;
++}
++
 +namespace zentrix {
 +
-+// The first bookmarks as a row of icons under the unfolded line.
++// The first bookmarks as icons under the unfolded line, and a "+" after them.
++// They can be dragged to another place, changed and removed.
 +class FavoritesView : public views::View,
++                      public views::ContextMenuController,
++                      public ui::SimpleMenuModel::Delegate,
 +                      public bookmarks::BaseBookmarkModelObserver {
 +  METADATA_HEADER(FavoritesView, views::View)
 +
 + public:
-+  using OpenCallback =
-+      base::RepeatingCallback<void(const GURL&, ui::mojom::WindowOpenDisposition)>;
++  struct Callbacks {
++    Callbacks();
++    Callbacks(Callbacks&&);
++    ~Callbacks();
 +
-+  FavoritesView(bookmarks::BookmarkModel* model, OpenCallback open);
++    base::RepeatingCallback<void(const GURL&, ui::mojom::WindowOpenDisposition)>
++        open;
++    // The address and the title of the open page, to be offered for adding.
++    base::RepeatingCallback<std::pair<GURL, std::u16string>()> get_page;
++    // The height that it needs may be another one now.
++    base::RepeatingClosure resized;
++    // The fields are about to go away, the focus has to go back to the line.
++    base::RepeatingClosure edited;
++  };
++
++  FavoritesView(bookmarks::BookmarkModel* model, Callbacks callbacks);
 +  FavoritesView(const FavoritesView&) = delete;
 +  FavoritesView& operator=(const FavoritesView&) = delete;
 +  ~FavoritesView() override;
 +
-+  bool IsEmpty() const { return children().empty(); }
 +  // `centered` is for the new tab, where nothing is painted behind the row.
 +  void SetCentered(bool centered);
++  // The height for up to `max_height`, in a view of this width.
++  int GetWantedHeight(int width, int max_height) const;
++  // Forgets what has been typed for a new place.
++  void CloseEditor();
++  bool is_editing() const { return editor_; }
 +
 +  // views::View:
 +  void Layout(PassKey) override;
 +  void OnPaint(gfx::Canvas* canvas) override;
++  View::Views GetChildrenInZOrder() override;
++  void VisibilityChanged(views::View* starting_from, bool is_visible) override;
++
++  // views::ContextMenuController:
++  void ShowContextMenuForViewImpl(
++      views::View* source,
++      const gfx::Point& point,
++      ui::mojom::MenuSourceType source_type) override;
++
++  // ui::SimpleMenuModel::Delegate:
++  void ExecuteCommand(int command_id, int event_flags) override;
 +
 +  // bookmarks::BaseBookmarkModelObserver:
 +  void BookmarkModelChanged() override;
 +  void BookmarkModelBeingDeleted() override;
 +  void BookmarkNodeFaviconChanged(const bookmarks::BookmarkNode* node) override;
 +
-+  static constexpr int kHeight = 96;
-+
 + private:
++  class Tile;
++  class PlusTile;
++  class Editor;
++
 +  void Rebuild();
 +  void PostRebuild();
++  void RemoveTiles();
++
++  int GetColumns(int width) const;
++  // How many bookmarks have a place, next to the "+".
++  size_t GetShownCount() const;
++  gfx::Rect GetSlot(size_t index) const;
++
++  void StartDrag(Tile* tile);
++  void DragTo(const gfx::Point& middle);
++  // Keeps the new place, or goes back to the old one.
++  void EndDrag(bool keep);
++
++  void OnPlusPressed();
++  // Changes the bookmark with this id, or adds one for 0.
++  void OpenEditor(int64_t id, const std::u16string& url,
++                  const std::u16string& title);
++  void Save(const GURL& url, const std::u16string& title);
++  void FinishEditor();
 +
 +  raw_ptr<bookmarks::BookmarkModel> model_;
-+  const OpenCallback open_;
++  const Callbacks callbacks_;
 +  bool centered_ = false;
 +  bool rebuild_posted_ = false;
++  // In the order in which they stand.
++  std::vector<raw_ptr<Tile>> tiles_;
++  raw_ptr<PlusTile> plus_ = nullptr;
++  raw_ptr<Editor> editor_ = nullptr;
++  int64_t edited_id_ = 0;
++
++  raw_ptr<Tile> dragged_ = nullptr;
++  size_t dragged_from_ = 0;
++  bool rebuild_after_drag_ = false;
++  views::BoundsAnimator animator_{this};
++
++  int64_t menu_id_ = 0;
++  std::unique_ptr<ui::SimpleMenuModel> menu_model_;
++  std::unique_ptr<views::MenuRunner> menu_runner_;
++
 +  base::ScopedObservation<bookmarks::BookmarkModel,
 +                          bookmarks::BookmarkModelObserver>
 +      observation_{this};
@@ -15271,10 +16059,10 @@ index 0000000..2eff873
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.cc b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
 new file mode 100644
-index 0000000..f7e1386
+index 0000000..dd21046
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
-@@ -0,0 +1,1407 @@
+@@ -0,0 +1,1439 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -15753,9 +16541,19 @@ index 0000000..f7e1386
 +  home_view_->SetVisible(false);
 +
 +  light_ = AddChildView(std::make_unique<LightView>(this));
++  FavoritesView::Callbacks favorites;
++  favorites.open =
++      base::BindRepeating(&Overlay::OpenFavorite, base::Unretained(this));
++  favorites.get_page =
++      base::BindRepeating(&Overlay::GetPageToAdd, base::Unretained(this));
++  // It is asked for its height again, but not while it is being made.
++  favorites.resized = base::BindRepeating(&Overlay::UpdateFavoritesSoon,
++                                          weak_factory_.GetWeakPtr());
++  favorites.edited =
++      base::BindRepeating(&Overlay::OnFavoriteEdited, base::Unretained(this));
 +  favorites_ = AddChildView(std::make_unique<FavoritesView>(
 +      BookmarkModelFactory::GetForBrowserContext(browser_view_->GetProfile()),
-+      base::BindRepeating(&Overlay::OpenFavorite, base::Unretained(this))));
++      std::move(favorites)));
 +  favorites_->SetVisible(false);
 +  // Below the ring: in a narrow window the unfolded line covers it.
 +  pinned_ = AddChildView(std::make_unique<PinnedView>(base::BindRepeating(
@@ -15927,6 +16725,10 @@ index 0000000..f7e1386
 +}
 +
 +void Overlay::Dismiss() {
++  if (favorites_->is_editing()) {
++    browser_view_->SetFocusToLocationBar(/*is_user_initiated=*/false);
++    favorites_->CloseEditor();
++  }
 +  wanted_open_ = false;
 +  if (home_) {
 +    browser_view_->GetLocationBarView()->Revert();
@@ -16008,9 +16810,26 @@ index 0000000..f7e1386
 +  }
 +  UpdateOpen();
 +  // The address learns that it is being edited only after its text changes.
++  UpdateFavoritesSoon();
++}
++
++void Overlay::UpdateFavoritesSoon() {
 +  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
 +      FROM_HERE,
 +      base::BindOnce(&Overlay::UpdateFavorites, weak_factory_.GetWeakPtr()));
++}
++
++std::pair<GURL, std::u16string> Overlay::GetPageToAdd() const {
++  content::WebContents* contents = browser_view_->GetActiveWebContents();
++  if (home_ || !contents) {
++    return {};
++  }
++  return {contents->GetLastCommittedURL(), contents->GetTitle()};
++}
++
++void Overlay::OnFavoriteEdited() {
++  wanted_open_ = true;
++  browser_view_->SetFocusToLocationBar(/*is_user_initiated=*/false);
 +}
 +
 +void Overlay::OpenFavorite(const GURL& url,
@@ -16217,8 +17036,7 @@ index 0000000..f7e1386
 +
 +void Overlay::UpdateFavorites() {
 +  const gfx::Rect line = GetLineBounds();
-+  bool shown = open_ && !favorites_->IsEmpty() &&
-+               look_.prefs()->GetBoolean(kFavoritesPref);
++  bool shown = open_ && look_.prefs()->GetBoolean(kFavoritesPref);
 +  if (shown) {
 +    // The suggestions take this place as soon as something is typed.
 +    shown = home_ ? !HasTypedText()
@@ -16228,11 +17046,13 @@ index 0000000..f7e1386
 +                         ->user_input_in_progress();
 +  }
 +  favorites_->SetCentered(home_);
-+  favorites_->SetBoundsRect(
-+      home_ ? gfx::Rect(line.x(), line.bottom() + kFavoritesGap, line.width(),
-+                        FavoritesView::kHeight)
-+            : gfx::Rect(0, GetStripHeight(), line.right() + 8,
-+                        FavoritesView::kHeight));
++  gfx::Rect place =
++      home_ ? gfx::Rect(line.x(), line.bottom() + kFavoritesGap, line.width(), 0)
++            : gfx::Rect(0, GetStripHeight(), line.right() + 8, 0);
++  // Over a page one row is enough.
++  place.set_height(favorites_->GetWantedHeight(
++      place.width(), home_ ? page_area_.bottom() - place.y() : 0));
++  favorites_->SetBoundsRect(place);
 +  favorites_->SetVisible(shown);
 +}
 +
@@ -16684,10 +17504,10 @@ index 0000000..f7e1386
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.h b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
 new file mode 100644
-index 0000000..dd4fd25
+index 0000000..b2ea885
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,222 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16697,6 +17517,7 @@ index 0000000..dd4fd25
 +
 +#include <memory>
 +#include <string>
++#include <utility>
 +
 +#include "base/callback_list.h"
 +#include "base/memory/raw_ptr.h"
@@ -16808,6 +17629,9 @@ index 0000000..dd4fd25
 +  void UpdateInertPage();
 +  void OnAddressEdited();
 +  void UpdateFavorites();
++  void UpdateFavoritesSoon();
++  std::pair<GURL, std::u16string> GetPageToAdd() const;
++  void OnFavoriteEdited();
 +  // Something in the settings has changed.
 +  void OnLookChanged();
 +  void UpdateSiteLight();

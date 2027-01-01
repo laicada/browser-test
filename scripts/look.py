@@ -1106,6 +1106,103 @@ def look_at_players():
         time.sleep(1)
 
 
+def look_at_shortcuts():
+    """The row under the line of a new tab: adding, moving, changing, removing."""
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    site = f'127.0.0.1:{server.server_port}'
+    key = pyautogui.hotkey
+    subprocess.Popen([str(CHROME), f'--user-data-dir={FOLDER.parent / "look-shortcuts"}', '--no-first-run',
+                      '--no-default-browser-check', '--lang=ru', '--start-maximized',
+                      '--force-prefers-no-reduced-motion', f'http://{site}/0'])
+    time.sleep(10)
+    key('ctrl', 't')
+    time.sleep(2)
+    width, height = pyautogui.size()
+    middle = (width // 2, 44 + round((height - 48 - 44) * .4))
+
+    def slot(index, count):
+        """The middle of a place in the row: `count` of them, 6 in a row."""
+        in_row = min(count, 6)
+        return (middle[0] + round((index % 6 - (in_row - 1) / 2) * 88),
+                middle[1] + 23 + 10 + 12 + 36 + index // 6 * 76)
+
+    def add(count, address, name=''):
+        pyautogui.click(*slot(count, count + 1))
+        time.sleep(.6)
+        pyautogui.write(address, interval=.02)
+        if name:
+            key('tab')
+            pyautogui.write(name, interval=.02)
+        key('enter')
+        time.sleep(1)
+
+    pyautogui.click(*middle)
+    shot('80-only-plus')
+    pyautogui.click(*slot(0, 1))
+    shot('80a-fields')
+    pyautogui.write('not an address', interval=.02)
+    key('enter')
+    shot('80b-wrong')
+    key('esc')
+    shot('80c-cancelled')
+    for count, (address, name) in enumerate([(f'{site}/0', 'One'), (f'{site}/1', 'Two'),
+                                             ('youtube.com', ''), ('wikipedia.org', 'Wiki')]):
+        add(count, address, name)
+    shot('81-four')
+    pyautogui.moveTo(*slot(0, 5))
+    pyautogui.mouseDown()
+    for step in range(1, 11):
+        pyautogui.moveTo(slot(0, 5)[0] + step * 20, slot(0, 5)[1] - 8)
+        time.sleep(.03)
+    shot('82-dragging', .5)
+    pyautogui.mouseUp()
+    pyautogui.moveTo(middle[0], height - 120)
+    shot('82a-dropped', 1)
+    pyautogui.click(*slot(1, 5), button='right')
+    shot('83-menu', 1)
+    key('down')
+    key('down')
+    key('enter')
+    shot('83a-change', 1)
+    key('tab')
+    pyautogui.write('Changed', interval=.02)
+    key('enter')
+    shot('83b-changed', 1)
+    pyautogui.click(*slot(0, 5), button='right')
+    time.sleep(1)
+    key('up')
+    key('enter')
+    shot('83c-removed', 1)
+    for count in range(3, 11):
+        add(count, f'{site}/{count % 4}?{count}', f'Number {count}')
+    shot('84-two-rows')
+    pyautogui.moveTo(*slot(9, 12))
+    pyautogui.mouseDown()
+    for step in range(1, 11):
+        pyautogui.moveTo(slot(9, 12)[0] - step * 20, slot(9, 12)[1] - step * 8)
+        time.sleep(.03)
+    shot('84a-between-rows', .5)
+    pyautogui.mouseUp()
+    shot('84b-dropped', 1)
+    pyautogui.click(100, height - 120)
+    shot('84c-clicked-outside', 1)
+    # Over a page the "+" offers that page.
+    key('ctrl', '1')
+    time.sleep(1)
+    key('ctrl', 'l')
+    shot('85-over-a-page', 1)
+    pyautogui.click(12 + 7 * 88 + 42, 42 + 48)
+    shot('85a-offered', 1)
+    key('enter')
+    shot('85b-added', 1)
+    key('esc')
+    shot('85c-closed', 1)
+    key('ctrl', 'shift', 'w')
+    time.sleep(4)
+    print('crash reports', [d.name for d in FOLDER.parent.glob('look-*/Crashpad/reports/*.dmp')], flush=True)
+
+
 def look_again():
     """What the long run could not show: rooms, the way out, a film in its small window."""
     server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
@@ -1206,6 +1303,9 @@ try:
     if '--again' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_again()
+    elif '--shortcuts' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_at_shortcuts()
     elif '--players' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_players()
