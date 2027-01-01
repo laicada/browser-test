@@ -1232,6 +1232,13 @@ def look_at_shortcuts():
         key('enter')
         time.sleep(1)
 
+    if '--build-9' in sys.argv:
+        # Its list covers the row with a hint, but not more than three times.
+        for _ in range(4):
+            pyautogui.click(*middle)
+            time.sleep(1.2)
+            key('esc')
+            time.sleep(1)
     pyautogui.click(*middle)
     shot('80-only-plus')
     pyautogui.click(*slot(0, 1))
