@@ -1151,16 +1151,18 @@ def look_at_store():
                       '--no-default-browser-check', '--lang=ru', '--start-maximized',
                       'https://chromewebstore.google.com/detail/jplgfhpmjnbigmhklmmbgecoobifkmpa'])
     shot('95-store', 20)
-    button = find_color((11, 87, 208), (600, 100, pyautogui.size()[0], 600))
-    print('The button of the store:', button)
+    width = pyautogui.size()[0]
+    # The store offers Chrome first, over its own button.
+    pyautogui.click(width - 396, 340)
+    shot('95a-no-chrome', 2)
+    button = find_color((11, 87, 208), (width - 300, 380, width - 20, 436))
     if button:
         pyautogui.click(*button)
-        shot('96-asked', 8)
-        # The first button is the one that adds it.
+        shot('96-asked', 10)
         pyautogui.hotkey('shift', 'tab')
         shot('96a-chosen', .5)
         pyautogui.hotkey('enter')
-        shot('97-added', 15)
+        shot('97-added', 20)
 
 
 def look_at_players():
