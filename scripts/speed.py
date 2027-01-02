@@ -1,0 +1,506 @@
+"""Measures how fast two built browsers are, turn by turn on the same machine.
+
+Lines that start with RESULT hold one number each: part, browser, what, value."""
+
+import ctypes
+import json
+import os
+import statistics
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.request
+from ctypes import wintypes
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import psutil
+import websocket
+
+PART, MACHINE = sys.argv[1], int(sys.argv[2])
+BROWSERS = {name: Path(f'D:/{name}/Chrome-bin/chrome.exe') for name in ('chromium', 'zentrix')}
+if MACHINE % 2 == 0:  # Whoever goes first should not always be the same one.
+    BROWSERS = dict(reversed(BROWSERS.items()))
+FOLDER = Path('D:/speed')
+PORT = 9333
+sys.stdout.reconfigure(encoding='utf-8')
+user32 = ctypes.windll.user32
+
+SITES = ['https://www.youtube.com/', 'https://github.com/chromium/chromium', 'https://www.independent.co.uk/',
+         'https://edition.cnn.com/', 'https://www.theguardian.com/', 'https://en.wikipedia.org/wiki/Web_browser',
+         'https://www.twitch.tv/', 'https://www.bbc.com/', 'https://sinoptik.ua/', 'https://www.speedtest.net/']
+
+PAGE = '''<!doctype html><meta charset="utf-8"><title>Page %s</title>
+<style>.card{border:1px solid #ccc;padding:8px;margin:4px;display:inline-block;width:180px}</style>
+<h1>Page</h1><div id="all"></div><script>
+for (let i = 0; i < 300; i++) { const card = document.createElement('div'); card.className = 'card';
+  card.innerHTML = `<h3>Name ${i}</h3><p>Some text of the card</p><a href="/${i}">More</a>`; all.append(card); }
+requestAnimationFrame(() => requestAnimationFrame(() => fetch('/painted')));
+</script>'''
+VIDEO = '''<!doctype html><title>Video</title><style>body{margin:0;background:#000}video{width:100%%}</style>
+<video src="/%s" loop></video>'''
+painted = []
+results = {}
+
+
+class Site(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def do_GET(self):
+        path = self.path.split('?')[0]
+        if path == '/painted':
+            painted.append(time.perf_counter())
+            return self.give(b'', 'text/plain')
+        if path == '/endless':  # A page that goes on loading.
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            try:
+                self.wfile.write(b'<!doctype html><title>Endless</title><h1>Loading</h1>' + b' ' * 2048)
+                self.wfile.flush()
+                time.sleep(120)
+            except OSError:
+                pass
+            self.close_connection = True
+            return None
+        if path.startswith('/video-'):
+            return self.give((VIDEO % path.removeprefix('/video-')).encode(), 'text/html')
+        if path.startswith('/film.'):
+            return self.film(FOLDER / path[1:])
+        return self.give((PAGE % path[1:]).encode(), 'text/html')
+
+    def film(self, file):
+        data, size = file.read_bytes(), file.stat().st_size
+        first, last = 0, size - 1
+        asked = self.headers.get('Range')
+        if asked:
+            a, b = asked.removeprefix('bytes=').split('-')
+            first, last = int(a), int(b) if b else last
+        self.send_response(206 if asked else 200)
+        self.send_header('Content-Type', 'video/' + file.suffix[1:])
+        self.send_header('Accept-Ranges', 'bytes')
+        self.send_header('Content-Range', f'bytes {first}-{last}/{size}')
+        self.send_header('Content-Length', str(last - first + 1))
+        self.end_headers()
+        try:
+            self.wfile.write(data[first:last + 1])
+        except OSError:
+            self.close_connection = True
+
+    def give(self, body, kind):
+        self.send_response(200)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def note(browser, what, value):
+    results.setdefault((what, browser), []).append(value)
+    print(f'RESULT {PART} {MACHINE} | {browser} | {what} | {value:.2f}', flush=True)
+
+
+def profile(browser):
+    return FOLDER / f'profile-{browser}'
+
+
+def start(browser, *pages, port=True):
+    options = [f'--remote-debugging-port={PORT}', '--remote-allow-origins=*'] if port else []
+    return subprocess.Popen([str(BROWSERS[browser]), f'--user-data-dir={profile(browser)}', '--no-first-run',
+                             '--no-default-browser-check', '--lang=en-US', '--force-prefers-no-reduced-motion',
+                             '--window-position=0,0', '--window-size=1280,900', *options, *pages],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def chromes():
+    return [p for p in psutil.process_iter(['name']) if p.info['name'] == 'chrome.exe']
+
+
+def stop(browser):
+    for window in windows():
+        user32.PostMessageW(window, 0x10, 0, 0)  # WM_CLOSE
+    limit = time.monotonic() + 8
+    while chromes() and time.monotonic() < limit:
+        time.sleep(.2)
+    if chromes():
+        subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F', '/T'], capture_output=True)
+        time.sleep(2)
+    path = profile(browser) / 'Default' / 'Preferences'
+    if path.exists():
+        saved = json.loads(path.read_text(encoding='utf-8'))
+        saved.setdefault('profile', {})['exit_type'] = 'Normal'
+        path.write_text(json.dumps(saved), encoding='utf-8')
+    time.sleep(1)
+
+
+def windows():
+    """The visible windows of the browser."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(window, _):
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(window, name, 64)
+        if name.value == 'Chrome_WidgetWin_1' and user32.IsWindowVisible(window):
+            box = wintypes.RECT()
+            user32.GetWindowRect(window, ctypes.byref(box))
+            if box.right - box.left > 400 and box.bottom - box.top > 300:
+                found.append(window)
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found
+
+
+def to_front():
+    window = windows()[0]
+    user32.keybd_event(0x12, 0, 0, 0)  # Windows lets a program to the front after a key.
+    user32.SetForegroundWindow(window)
+    user32.keybd_event(0x12, 0, 2, 0)
+    time.sleep(.5)
+    print('   in front:', user32.GetForegroundWindow() == window, flush=True)
+
+
+def forget_files():
+    """Empties the memory in which Windows keeps files, as after switching the computer on."""
+    advapi32, kernel32 = ctypes.windll.advapi32, ctypes.windll.kernel32
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+
+    class Privilege(ctypes.Structure):
+        _pack_ = 4
+        _fields_ = [('count', wintypes.DWORD), ('luid', ctypes.c_int64), ('attributes', wintypes.DWORD)]
+
+    token = wintypes.HANDLE()
+    advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x28, ctypes.byref(token))
+    luid = ctypes.c_int64()
+    advapi32.LookupPrivilegeValueW(None, 'SeProfileSingleProcessPrivilege', ctypes.byref(luid))
+    wanted = Privilege(1, luid.value, 2)
+    advapi32.AdjustTokenPrivileges(token, False, ctypes.byref(wanted), 0, None, None)
+    for command in (3, 4):  # Write changed pages, then drop the standby list.
+        value = ctypes.c_int(command)
+        status = ctypes.windll.ntdll.NtSetSystemInformation(80, ctypes.byref(value), 4)
+        if status:
+            print('   could not empty the file memory:', hex(status & 0xffffffff), flush=True)
+
+
+def targets():
+    with urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json', timeout=20) as answer:
+        return [t for t in json.load(answer) if t['type'] == 'page']
+
+
+class Link:
+    """A tab, spoken to over DevTools."""
+
+    def __init__(self, target):
+        self.target, self.number, self.events = target, 0, []
+        self.socket = websocket.create_connection(target['webSocketDebuggerUrl'], timeout=60)
+
+    def ask(self, method, **params):
+        self.number += 1
+        self.socket.send(json.dumps({'id': self.number, 'method': method, 'params': params}))
+        while True:
+            message = json.loads(self.socket.recv())
+            if message.get('id') == self.number:
+                return message.get('result', message)
+            self.events.append((time.perf_counter(), message))
+
+    def listen(self, seconds):
+        end = time.perf_counter() + seconds
+        while (left := end - time.perf_counter()) > 0:
+            self.socket.settimeout(left)
+            try:
+                self.events.append((time.perf_counter(), json.loads(self.socket.recv())))
+            except websocket.WebSocketTimeoutException:
+                break
+        self.socket.settimeout(60)
+
+    def run(self, code):
+        return self.ask('Runtime.evaluate', expression=code, returnByValue=True, awaitPromise=True,
+                        userGesture=True).get('result', {}).get('value')
+
+    def close(self):
+        self.socket.close()
+
+
+def open_tab(address='about:blank'):
+    with urllib.request.urlopen(urllib.request.Request(
+            f'http://127.0.0.1:{PORT}/json/new?{address}', method='PUT'), timeout=20) as answer:
+        return json.load(answer)
+
+
+def work():
+    """Seconds of processor time and the number of switches, by process."""
+    found = {}
+    for process in psutil.process_iter(['name']):
+        if process.info['name'] in ('chrome.exe', 'dwm.exe'):
+            try:
+                times, switches = process.cpu_times(), process.num_ctx_switches()
+                line = ' '.join(process.cmdline()) if process.info['name'] == 'chrome.exe' else 'dwm'
+            except psutil.Error:
+                continue
+            kind = 'dwm' if line == 'dwm' else next(
+                (k for k in ('gpu-process', 'renderer', 'utility', 'crashpad') if '--type=' + k in line), 'browser')
+            found[process.pid] = (kind, times.user + times.system, switches.voluntary + switches.involuntary)
+    return found
+
+
+def busy(browser, what, seconds, action=None):
+    """How much of one processor core the browser takes for a while."""
+    before, began = work(), time.perf_counter()
+    if action:
+        action()
+    left = seconds - (time.perf_counter() - began)
+    if left > 0:
+        time.sleep(left)
+    after, took = work(), time.perf_counter() - began
+    share, switches = {}, 0
+    for pid, (kind, used, count) in after.items():
+        old = before.get(pid, (kind, 0, 0))
+        share[kind] = share.get(kind, 0) + 100 * (used - old[1]) / took
+        if kind != 'dwm':
+            switches += (count - old[2]) / took
+    dwm = share.pop('dwm', 0)
+    note(browser, what + ', % of a core', sum(share.values()))
+    note(browser, what + ', wakes a second', switches)
+    print('   ', ', '.join(f'{k} {v:.2f}%' for k, v in sorted(share.items())), f'; dwm {dwm:.2f}%', flush=True)
+
+
+def warm_up():
+    """A new profile gets its ad rules and other parts in the first minute."""
+    for browser in BROWSERS:
+        start(browser, 'about:blank')
+        time.sleep(70)
+        stop(browser)
+
+
+def launch(browser, what, *pages, cold=False, page=True):
+    if cold:
+        forget_files()
+    time.sleep(2)
+    painted.clear()
+    began = time.perf_counter()
+    start(browser, *pages, port=False)
+    window = None
+    while time.perf_counter() - began < 60:
+        if not window and windows():
+            window = time.perf_counter() - began
+        if window and (painted or not page):
+            break
+        time.sleep(.005)
+    if window:
+        note(browser, what + ': window, ms', window * 1000)
+    if page and painted:
+        note(browser, what + ': page drawn, ms', (painted[0] - began) * 1000)
+    time.sleep(3)
+    stop(browser)
+
+
+def part_start(site):
+    for number in range(5):
+        for browser in BROWSERS:
+            launch(browser, 'cold start', site + 'start', cold=True)
+    for number in range(8):
+        for browser in BROWSERS:
+            launch(browser, 'warm start', site + 'start')
+    for number in range(5):
+        for browser in BROWSERS:
+            launch(browser, 'warm start, new tab', page=False)
+    for browser in BROWSERS:
+        start(browser, *(f'{site}tab{n}' for n in range(10)))
+        time.sleep(15)
+        stop(browser)
+    for number in range(4):
+        for browser in BROWSERS:
+            launch(browser, 'start with 10 old tabs', '--restore-last-session')
+
+
+WATCH = '''window.__lcp = 0; new PerformanceObserver(list => { for (const e of list.getEntries())
+  window.__lcp = e.startTime; }).observe({type: 'largest-contentful-paint', buffered: true});'''
+TIMES = '''(() => { const n = performance.getEntriesByType('navigation')[0] || {};
+  const f = performance.getEntriesByName('first-contentful-paint')[0];
+  return {title: document.title, first: f && f.startTime, ready: n.domContentLoadedEventEnd,
+          load: n.loadEventEnd, largest: window.__lcp}; })()'''
+
+
+def visit(browser, address):
+    name = address.split('/')[2].removeprefix('www.')
+    tab = Link(open_tab())
+    for domain in ('Page', 'Network'):
+        tab.ask(domain + '.enable')
+    tab.ask('Network.clearBrowserCache')
+    tab.ask('Page.addScriptToEvaluateOnNewDocument', source=WATCH)
+    time.sleep(1)
+    tab.events.clear()
+    before = work()
+    tab.ask('Page.navigate', url=address)
+    tab.listen(20)
+    after = work()
+    used = sum(v[1] - before.get(pid, (0, 0, 0))[1] for pid, v in after.items() if v[0] != 'dwm')
+    size = sum(m['params']['encodedDataLength'] for _, m in tab.events if m.get('method') == 'Network.loadingFinished')
+    count = sum(m.get('method') == 'Network.responseReceived' for _, m in tab.events)
+    times = tab.run(TIMES) or {}
+    print('   ', name, repr(times.get('title')), flush=True)
+    for what, key in (('first content', 'first'), ('main content', 'largest'), ('page ready', 'ready'),
+                      ('everything loaded', 'load')):
+        if times.get(key):
+            note(browser, f'{name}: {what}, ms', times[key])
+    note(browser, f'{name}: work in 20 s, s', used)
+    note(browser, f'{name}: MB', size / 1e6)
+    note(browser, f'{name}: answers', count)
+    tab.close()
+    urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json/close/{tab.target["id"]}').close()
+
+
+def part_pages(site):
+    for number in range(3):
+        for browser in BROWSERS:
+            start(browser, 'about:blank')
+            time.sleep(8)
+            for address in SITES:
+                attempt(visit, browser, address)
+            stop(browser)
+
+
+def switch_tabs():
+    tabs = targets()
+    for number in range(40):
+        urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json/activate/{tabs[number % len(tabs)]["id"]}').close()
+        time.sleep(.5)
+
+
+def set_motion(on):
+    path = profile('zentrix') / 'Local State'
+    saved = json.loads(path.read_text(encoding='utf-8'))
+    saved.setdefault('zentrix', {})['motion'] = on
+    path.write_text(json.dumps(saved), encoding='utf-8')
+
+
+def quiet(browser, label, site, sites=True):
+    start(browser)
+    time.sleep(25)
+    to_front()
+    busy(browser, 'new tab' + label, 40)
+    user32.ShowWindow(windows()[0], 6)
+    time.sleep(3)
+    busy(browser, 'new tab, minimised' + label, 20)
+    stop(browser)
+    start(browser, site + 'one')
+    time.sleep(20)
+    to_front()
+    busy(browser, 'one simple page' + label, 40)
+    stop(browser)
+    start(browser, site + 'endless')
+    time.sleep(15)
+    to_front()
+    busy(browser, 'page that goes on loading' + label, 30)
+    stop(browser)
+    start(browser, *(f'{site}tab{n}' for n in range(8)))
+    time.sleep(20)
+    to_front()
+    busy(browser, '40 tab switches in 20 s' + label, 21, switch_tabs)
+    stop(browser)
+    if sites:
+        start(browser, *SITES[1:], SITES[0])
+        time.sleep(90)
+        to_front()
+        busy(browser, '10 real sites after 1.5 min' + label, 60)
+        stop(browser)
+
+
+def part_idle(site):
+    for number in range(2):
+        for browser in BROWSERS:
+            attempt(quiet, browser, '', site)
+            stop(browser)
+        if number == 0:
+            set_motion(False)
+            attempt(quiet, 'zentrix', ' (motion off)', site, False)
+            stop('zentrix')
+            set_motion(True)
+
+
+def part_video(site):
+    import imageio_ffmpeg
+    make = [imageio_ffmpeg.get_ffmpeg_exe(), '-loglevel', 'error', '-y',
+            '-f', 'lavfi', '-i', 'mandelbrot=size=1920x1080:rate=30', '-f', 'lavfi', '-i', 'sine=300',
+            '-t', '30', '-pix_fmt', 'yuv420p', '-b:v', '5M']
+    subprocess.run([*make, '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '7', '-row-mt', '1',
+                    '-c:a', 'libopus', str(FOLDER / 'film.webm')], check=True)
+    subprocess.run([*make, '-c:v', 'libx264', '-preset', 'veryfast', '-c:a', 'aac', '-movflags', 'faststart',
+                    str(FOLDER / 'film.mp4')], check=True)
+    for number in range(3):
+        for browser in BROWSERS:
+            for film in ('film.webm', 'film.mp4'):
+                attempt(play, browser, film, site)
+                stop(browser)
+
+
+def play(browser, film, site):
+    start(browser, site + 'video-' + film)
+    time.sleep(10)
+    tab = Link(next(t for t in targets() if 'video-' in t['url']))
+    print('   ', film, 'plays:', tab.run('document.querySelector("video").play().then(() => "yes", e => String(e))'))
+    to_front()
+    time.sleep(5)
+    frames = '(() => { const q = document.querySelector("video").getVideoPlaybackQuality();' \
+             ' return [q.totalVideoFrames, q.droppedVideoFrames]; })()'
+    first = tab.run(frames)
+    if not first or not first[0]:
+        print('   ', browser, 'cannot play', film, flush=True)
+        return
+    busy(browser, film, 40)
+    last = tab.run(frames)
+    note(browser, film + ', frames', last[0] - first[0])
+    note(browser, film + ', dropped frames', last[1] - first[1])
+    tab.close()
+
+
+def part_script(site):
+    for number in range(2):
+        for browser in BROWSERS:
+            start(browser, 'https://browserbench.org/Speedometer3.1/?startAutomatically=true')
+            time.sleep(5)
+            to_front()
+            tab = Link(next(t for t in targets() if 'browserbench' in t['url']))
+            limit, value = time.monotonic() + 720, None
+            while time.monotonic() < limit and not value:
+                time.sleep(5)
+                value = tab.run('(document.querySelector("#result-number") || {}).textContent')
+            print('   Speedometer:', repr(value), flush=True)
+            if value:
+                note(browser, 'Speedometer 3.1, points', float(value))
+            tab.close()
+            stop(browser)
+
+
+def attempt(action, *arguments):
+    try:
+        action(*arguments)
+    except Exception:  # The other numbers are worth keeping.
+        print('Failed:', action.__name__, arguments, flush=True)
+        traceback.print_exc()
+
+
+def main():
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print('Machine', psutil.virtual_memory().total >> 20, 'MB,', os.cpu_count(), 'cores', flush=True)
+    warm_up()
+    globals()['part_' + PART](f'http://127.0.0.1:{server.server_port}/')
+    print('SUMMARY (median, lowest, highest)')
+    for what in dict.fromkeys(what for what, _ in results):
+        for browser in ('chromium', 'zentrix'):
+            values = results.get((what, browser))
+            if values:
+                print(f'SUMMARY {what} | {browser} | {statistics.median(values):.1f} | '
+                      f'{min(values):.1f} | {max(values):.1f} | {len(values)}', flush=True)
+
+
+main()

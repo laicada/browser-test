@@ -1,0 +1,55 @@
+# Measures the speed of two browsers that have been built already, side by side.
+name: Measure the speed
+on:
+  push:
+    branches: ['**']
+    paths: [speed.json]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      settings: ${{ steps.read.outputs.settings }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: read
+        run: |
+          jq -e '(.zentrix | test("^[0-9]+$")) and (.chromium | test("^[0-9]+$"))
+            and all(.parts[]; test("^[a-z]+$")) and all(.machines[]; type == "number")' speed.json
+          echo "settings=$(jq -c . speed.json)" >> "$GITHUB_OUTPUT"
+  measure:
+    needs: list
+    name: ${{ matrix.part }} ${{ matrix.machine }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.list.outputs.settings).parts }}
+        machine: ${{ fromJSON(needs.list.outputs.settings).machines }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.12' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zentrix-win-x64
+          path: D:/zentrix
+          run-id: ${{ fromJSON(needs.list.outputs.settings).zentrix }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chromium-win-x64
+          path: D:/chromium
+          run-id: ${{ fromJSON(needs.list.outputs.settings).chromium }}
+          github-token: ${{ github.token }}
+      - name: Measure
+        run: |
+          python -m pip install --quiet --disable-pip-version-check psutil==7.1.0 websocket-client==1.8.0 imageio-ffmpeg==0.6.0
+          python scripts/speed.py ${{ matrix.part }} ${{ matrix.machine }}
