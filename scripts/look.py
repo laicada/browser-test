@@ -2087,6 +2087,9 @@ try:
     elif '--shortcuts' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_shortcuts()
+    elif '--rest' in sys.argv:
+        subprocess.run([sys.executable, '-m', 'pip', 'install', '--quiet', 'websocket-client==1.8.0'])
+        sys.exit(subprocess.run([sys.executable, str(Path(__file__).with_name('rest.py')), str(CHROME), str(FOLDER)]).returncode)
     elif '--batch' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_batch()

@@ -13608,10 +13608,10 @@ index 0000000..e246c2f
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_COMMANDS_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_downloads.cc b/chrome/browser/ui/views/zentrix/zentrix_downloads.cc
 new file mode 100644
-index 0000000..78d4cdb
+index 0000000..a5bfba9
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_downloads.cc
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,262 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -13780,6 +13780,9 @@ index 0000000..78d4cdb
 +void DownloadsView::AnimationProgressed(const gfx::Animation* animation) {
 +  if (animation != &frames_) {
 +    views::Button::AnimationProgressed(animation);
++    return;
++  }
++  if (CanSkipFrame(last_frame_)) {
 +    return;
 +  }
 +  const base::TimeTicks now = base::TimeTicks::Now();
@@ -16556,10 +16559,10 @@ index 0000000..1315efc
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MEMORY_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_menu.cc b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
 new file mode 100644
-index 0000000..e401e88
+index 0000000..7521684
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_menu.cc
-@@ -0,0 +1,1076 @@
+@@ -0,0 +1,1082 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17209,6 +17212,11 @@ index 0000000..e401e88
 +
 +  // views::AnimationDelegateViews:
 +  void AnimationProgressed(const gfx::Animation* animation) override {
++    // The last frame always counts.
++    if (animation->is_animating() && CanSkipFrame(last_frame_)) {
++      return;
++    }
++    last_frame_ = base::TimeTicks::Now();
 +    const float value = animation->GetCurrentValue();
 +    progress_ = closing_ ? 1 - value : value;
 +    ApplyFrame();
@@ -17491,6 +17499,7 @@ index 0000000..e401e88
 +  raw_ptr<views::View> player_ = nullptr;
 +  raw_ptr<views::View> summary_ = nullptr;
 +  gfx::LinearAnimation animation_;
++  base::TimeTicks last_frame_;
 +  base::OnceClosure closed_;
 +  float progress_ = 0;
 +  bool closing_ = false;
@@ -17758,10 +17767,10 @@ index 0000000..f8eb428
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.cc b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
 new file mode 100644
-index 0000000..c9d4446
+index 0000000..f255a98
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
-@@ -0,0 +1,1634 @@
+@@ -0,0 +1,1652 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -19160,6 +19169,9 @@ index 0000000..c9d4446
 +}
 +
 +void Overlay::AnimationProgressed(const gfx::Animation* animation) {
++  if (CanSkipFrame(last_frame_)) {
++    return;
++  }
 +  const base::TimeTicks now = base::TimeTicks::Now();
 +  const float seconds = std::clamp(
 +      static_cast<float>((now - last_frame_).InSecondsF()), .001f, .05f);
@@ -19180,20 +19192,24 @@ index 0000000..c9d4446
 +  bool light_moving = light_left_.Step(seconds);
 +  light_moving |= light_right_.Step(seconds);
 +
-+  // The light that runs around the small ring is slow, half of the frames do.
-+  if (moving || GetDrawnPart() < 1 || now - painted_at_ > kSpinStep) {
-+    painted_at_ = now;
-+    ApplyFrame();
-+  }
-+  if (light_moving) {
-+    light_->SchedulePaint();
-+  }
 +  if (busy_.target > 0 && now - loading_began_ > kMostLoading) {
 +    // Some pages never end loading.
 +    busy_.target = 0;
++    moving = true;
 +  }
 +  const bool spinning =
 +      busy_.target > 0 && !IsCalm();
++  // The light that runs around the small ring is slow, half of the frames do.
++  // The last frame of a movement always counts.
++  if (moving || was_moving_ || !spinning || now - painted_at_ > kSpinStep) {
++    painted_at_ = now;
++    ApplyFrame();
++  }
++  was_moving_ = moving;
++  if (light_moving || light_was_moving_) {
++    light_->SchedulePaint();
++  }
++  light_was_moving_ = light_moving;
 +  const bool drawing = GetDrawnPart() < 1;
 +  if (!drawing) {
 +    drawing_since_ = base::TimeTicks();
@@ -19373,6 +19389,17 @@ index 0000000..c9d4446
 +    return;
 +  }
 +  if (!animation_.is_animating()) {
++    // Every layout comes here, most of them move nothing.
++    bool moves = busy_.target > 0 || home_flight_ || GetDrawnPart() < 1;
++    for (const Spring* spring :
++         {&center_x_, &center_y_, &width_, &height_, &edge_, &glow_, &busy_,
++          &light_left_, &light_right_}) {
++      moves |= spring->value != spring->target || spring->speed != 0;
++    }
++    if (!moves) {
++      UpdateToolbar();
++      return;
++    }
 +    last_frame_ = base::TimeTicks::Now();
 +    animation_.Start();
 +  }
@@ -19398,10 +19425,10 @@ index 0000000..c9d4446
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.h b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
 new file mode 100644
-index 0000000..4cad41c
+index 0000000..1e73f34
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,242 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -19616,6 +19643,8 @@ index 0000000..4cad41c
 +  base::TimeTicks loading_since_;
 +  base::TimeTicks loading_began_;
 +  base::TimeTicks painted_at_;
++  bool was_moving_ = false;
++  bool light_was_moving_ = false;
 +  // The page of the first launch is open.
 +  bool first_launch_ = false;
 +  // Set while the ring draws itself at the first launch.
@@ -19644,10 +19673,10 @@ index 0000000..4cad41c
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_OVERLAY_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_paint.cc b/chrome/browser/ui/views/zentrix/zentrix_paint.cc
 new file mode 100644
-index 0000000..505883d
+index 0000000..e8788b5
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_paint.cc
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,239 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -19729,6 +19758,10 @@ index 0000000..505883d
 +}
 +
 +}  // namespace
++
++bool CanSkipFrame(base::TimeTicks last) {
++  return base::TimeTicks::Now() - last < base::Milliseconds(9);
++}
 +
 +float SnapWidth(const gfx::Canvas* canvas, float width) {
 +  const float scale = canvas->image_scale();
@@ -19885,10 +19918,10 @@ index 0000000..505883d
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_paint.h b/chrome/browser/ui/views/zentrix/zentrix_paint.h
 new file mode 100644
-index 0000000..7b6e498
+index 0000000..99e4ed7
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_paint.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,63 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -19896,6 +19929,7 @@ index 0000000..7b6e498
 +#ifndef CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_PAINT_H_
 +#define CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_PAINT_H_
 +
++#include "base/time/time.h"
 +#include "chrome/browser/ui/views/zentrix/zentrix_style.h"
 +#include "ui/gfx/geometry/point_f.h"
 +#include "ui/gfx/geometry/rect_f.h"
@@ -19922,6 +19956,10 @@ index 0000000..7b6e498
 +               float edge_opacity,
 +               const Palette& palette,
 +               float glow_opacity = 1.f);
++
++// Whether a movement that was painted at `last` can leave out this frame. At most
++// about a hundred frames a second are worth their price, on any screen.
++bool CanSkipFrame(base::TimeTicks last);
 +
 +// A line of about `width` that fills whole pixels at any scale of the screen.
 +// Anything else leaves steps and blur at its edges.
