@@ -581,6 +581,11 @@ def trace(name, seconds=10):
         print(f'{title} {name}: times a second, ms of work a second', flush=True)
         for key, (count, spent) in sorted(rows.items(), key=lambda r: -r[1][1])[:28]:
             print(f'    {count / seconds:7.1f} {spent / seconds:8.2f}  {" | ".join(key)}')
+    for rows in (tasks, names):
+        for key, (count, spent) in rows.items():
+            if 'zentrix' in key[-1] or key[-1] in ('View::Paint', 'Widget::OnPaintLayer', 'LayerTreeHost::DoUpdateLayers',
+                                                   'DirectRenderer::DrawFrame', 'Display::DrawAndSwap'):
+                print(f'COUNT {name} | {count / seconds:.1f} a second, {spent / seconds:.2f} ms | {" | ".join(key)}')
     sys.stdout.flush()
 
 
@@ -731,6 +736,65 @@ def part_ownergpu(site):
     """The same, drawn the way a video card does it, by the one that Windows imitates."""
     EXTRA.extend(['--use-angle=d3d11-warp', '--ignore-gpu-blocklist', '--enable-gpu-rasterization'])
     part_owner(site)
+
+
+def front(browser, label, *switches):
+    """Which window is in front and what goes on moving in the other one."""
+    import pyautogui
+    pyautogui.FAILSAFE = False
+
+    def title():
+        name = ctypes.create_unicode_buffer(200)
+        user32.GetWindowTextW(user32.GetForegroundWindow(), name, 200)
+        return name.value
+
+    def scene(name):
+        picture(f'{browser} {name}{label}')
+        print('    in front:', title())
+        busy(browser, name + label, 12)
+        attempt(trace, f'{browser} {name}{label}', 6)
+        print('    still in front:', title())
+
+    EXTRA[:] = switches
+    start(browser, 'chrome://zentrix' if browser == 'zentrix' else 'chrome://settings')
+    time.sleep(10)
+    to_front()
+    press('win', 'up')
+    press('ctrl', 't')
+    pyautogui.moveTo(900, 720)
+    time.sleep(12)
+    scene('1 new tab in front')
+    press('shift', 'esc')
+    time.sleep(5)
+    scene('2 task manager in front')
+    main = next(w for w in windows() if w != user32.GetForegroundWindow())
+    press('alt', 'tab')
+    time.sleep(5)
+    scene('3 back to the new tab by Alt+Tab')
+    press('alt', 'tab')
+    time.sleep(5)
+    scene('4 task manager again')
+    user32.ShowWindow(main, 9)  # Not the whole screen any more, both can be seen.
+    user32.SetWindowPos(main, 0, 0, 0, 620, 720, 0x14)
+    time.sleep(3)
+    scene('5 task manager beside a smaller window')
+    pyautogui.press('tab')
+    press('ctrl', 'shift', 'esc')  # The task manager of Windows: another program in front.
+    time.sleep(5)
+    scene('6 another program in front')
+    subprocess.run(['taskkill', '/IM', 'Taskmgr.exe', '/F'], capture_output=True)
+    stop(browser)
+    EXTRA.clear()
+
+
+def part_front(site):
+    gpu = ['--use-angle=d3d11-warp', '--ignore-gpu-blocklist', '--enable-gpu-rasterization']
+    attempt(front, 'zentrix', '', *gpu)
+    stop('zentrix')
+    attempt(front, 'zentrix', ' (125%)', *gpu, '--force-device-scale-factor=1.25')
+    stop('zentrix')
+    attempt(front, 'chromium', '', *gpu)
+    stop('chromium')
 
 
 def make_films():
