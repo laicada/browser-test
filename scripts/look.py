@@ -106,7 +106,7 @@ MEDIA = Path(__file__).parent / 'media'
 # Plays a picture with a tone of 1000 Hz in several formats and tells what came
 # out. The WebM has always worked and shows that the page itself is right.
 CODECS = """<!doctype html><meta charset=utf-8><title>Codecs</title>
-<body style="background:#123;color:#fff;font:26px monospace"><pre id=out></pre><script>
+<body style="background:#123;color:#fff;font:17px monospace"><pre id=out></pre><script>
 const pieces = 'video/mp4; codecs="avc1.64000c, mp4a.40.2"';
 const say = text => out.textContent += text + '\\n';
 const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -152,6 +152,9 @@ const source = async video => {
   await listen('MP4 from 2 s', file('plain.mp4'), 2);
   await listen('MP4 in pieces', source);
   await listen('AAC alone', file('sound.aac'));
+  await listen('HE-AAC', file('he.m4a'));
+  await listen('HE-AAC v2', file('he2.m4a'));
+  await listen('HE-AAC alone', file('he.aac'));
   say('DONE');
 })();
 </script>"""
@@ -187,28 +190,12 @@ class Site(BaseHTTPRequestHandler):
                     (8000).to_bytes(4, 'little') * 2 + (1).to_bytes(2, 'little') +
                     (8).to_bytes(2, 'little') + b'data' + size.to_bytes(4, 'little'))
             body = head + bytes(128 + (8 if i % 20 < 10 else -8) for i in range(size))
-            # Only what can be asked for in parts can be wound.
-            part = re.match(r'bytes=(\d+)-(\d*)', self.headers.get('Range', ''))
-            if part:
-                first, last = int(part[1]), int(part[2] or len(body) - 1)
-                self.send_response(206)
-                self.send_header('Content-Range', f'bytes {first}-{last}/{len(body)}')
-                body = body[first:last + 1]
-            else:
-                self.send_response(200)
-            self.send_header('Accept-Ranges', 'bytes')
-            self.send_header('Content-Type', 'audio/wav')
-            self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            try:
-                self.wfile.write(body)
-            except OSError:
-                pass
+            self.answer_in_parts('audio/wav', body)
             return
         if self.path.startswith('/media/'):
             file = MEDIA / Path(self.path).name
-            self.answer({'.mp4': 'video/mp4', '.webm': 'video/webm', '.aac': 'audio/aac'}[file.suffix],
-                        file.read_bytes())
+            kind = {'.mp4': 'video/mp4', '.webm': 'video/webm', '.aac': 'audio/aac', '.m4a': 'audio/mp4'}[file.suffix]
+            self.answer_in_parts(kind, file.read_bytes())
             return
         if self.path.startswith('/codecs'):
             self.answer('text/html; charset=utf-8', CODECS.encode())
@@ -300,6 +287,25 @@ navigator.mediaSession.setActionHandler('nexttrack', () => { a.currentTime = 0; 
         self.end_headers()
         try:
             self.wfile.write(body.encode())
+        except OSError:
+            pass
+
+    def answer_in_parts(self, kind, body):
+        # Only what can be asked for in parts can be wound.
+        part = re.match(r'bytes=(\d+)-(\d*)', self.headers.get('Range', ''))
+        if part:
+            first, last = int(part[1]), min(int(part[2] or len(body)), len(body) - 1)
+            self.send_response(206)
+            self.send_header('Content-Range', f'bytes {first}-{last}/{len(body)}')
+            body = body[first:last + 1]
+        else:
+            self.send_response(200)
+        self.send_header('Accept-Ranges', 'bytes')
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
         except OSError:
             pass
 
@@ -1142,7 +1148,7 @@ def look_at_codecs():
                       '--no-default-browser-check', '--lang=ru', '--start-maximized',
                       '--autoplay-policy=no-user-gesture-required',
                       f'http://127.0.0.1:{server.server_port}/codecs'])
-    shot('90-codecs', 45)
+    shot('90-codecs', 70)
 
 
 def look_at_store():
