@@ -13068,10 +13068,10 @@ index 0000000..5ceb7a9
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_DOWNLOADS_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_favorites.cc b/chrome/browser/ui/views/zentrix/zentrix_favorites.cc
 new file mode 100644
-index 0000000..adb9976
+index 0000000..cbbe537
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_favorites.cc
-@@ -0,0 +1,964 @@
+@@ -0,0 +1,973 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -13482,7 +13482,7 @@ index 0000000..adb9976
 +         bool is_new,
 +         const std::u16string& url,
 +         const std::u16string& title)
-+      : row_(row) {
++      : row_(row), kept_address_(is_new ? std::u16string() : url) {
 +    const bool russian = IsRussian();
 +    address_ = AddField(russian ? u"Адрес сайта" : u"Address of the site", url);
 +    title_ = AddField(russian ? u"Название" : u"Name", title);
@@ -13594,7 +13594,12 @@ index 0000000..adb9976
 +  }
 +
 +  void Save() {
-+    const GURL url = ReadAddress(address_->GetText());
++    // A file or a script may stand here as well; it stays while only the name
++    // is changed.
++    const std::u16string text(address_->GetText());
++    const GURL url = !kept_address_.empty() && text == kept_address_
++                         ? GURL(base::UTF16ToUTF8(text))
++                         : ReadAddress(text);
 +    if (!url.is_valid()) {
 +      wrong_ = true;
 +      address_->RequestFocus();
@@ -13611,6 +13616,8 @@ index 0000000..adb9976
 +  raw_ptr<views::Textfield> title_ = nullptr;
 +  raw_ptr<WordButton> cancel_ = nullptr;
 +  raw_ptr<WordButton> save_ = nullptr;
++  // The address of the bookmark that is being changed.
++  std::u16string kept_address_;
 +  bool wrong_ = false;
 +  base::ScopedObservation<views::FocusManager, views::FocusChangeListener>
 +      focus_changes_{this};
@@ -13749,6 +13756,7 @@ index 0000000..adb9976
 +                                              : u"Open in a new tab");
 +  menu_model_->AddItem(kEdit, russian ? u"Изменить" : u"Change");
 +  // It is a bookmark, and it goes away everywhere.
++  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
 +  menu_model_->AddItem(kRemove,
 +                       russian ? u"Удалить закладку" : u"Delete the bookmark");
 +  menu_runner_ = std::make_unique<views::MenuRunner>(
@@ -13870,6 +13878,7 @@ index 0000000..adb9976
 +    return;
 +  }
 +  edited_id_ = id;
++  shown_before_editor_ = GetShownCount();
 +  editor_ = AddChildView(std::make_unique<Editor>(this, id == 0, url, title));
 +  // Before the button with the focus disappears.
 +  editor_->Start();
@@ -13901,7 +13910,7 @@ index 0000000..adb9976
 +      folder = model_->bookmark_bar_node();
 +    }
 +    size_t index = folder->children().size();
-+    const size_t shown = GetShownCount();
++    const size_t shown = std::min(shown_before_editor_, tiles_.size());
 +    const bool is_full = shown == kMaxItems || shown < tiles_.size();
 +    for (size_t i = shown; i-- > 0;) {
 +      const bookmarks::BookmarkNode* node =
@@ -14038,10 +14047,10 @@ index 0000000..adb9976
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_favorites.h b/chrome/browser/ui/views/zentrix/zentrix_favorites.h
 new file mode 100644
-index 0000000..404ae9f
+index 0000000..b315676
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_favorites.h
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,149 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14169,6 +14178,9 @@ index 0000000..404ae9f
 +  raw_ptr<PlusTile> plus_ = nullptr;
 +  raw_ptr<Editor> editor_ = nullptr;
 +  int64_t edited_id_ = 0;
++  // How many tiles stood here when the editor took their place. The row is
++  // lower while it is open.
++  size_t shown_before_editor_ = 0;
 +
 +  raw_ptr<Tile> dragged_ = nullptr;
 +  size_t dragged_from_ = 0;
@@ -85624,7 +85636,7 @@ index e121ba1..d36abb1 100644
        0xFE;                          // no audio profile specified
    aac_wave_format->wStructType = 0;  // audio specific config follows
 diff --git a/media/filters/win/media_foundation_audio_decoder.cc b/media/filters/win/media_foundation_audio_decoder.cc
-index ed9529f..413b617 100644
+index ed9529f..fd9a000 100644
 --- a/media/filters/win/media_foundation_audio_decoder.cc
 +++ b/media/filters/win/media_foundation_audio_decoder.cc
 @@ -50,19 +50,29 @@ bool CodecSupportsFloatOutput(AudioCodec codec) {
@@ -85725,7 +85737,16 @@ index ed9529f..413b617 100644
    RETURN_ON_HR_FAILURE(hr, "Failed to set buffer length", false);
  
    hr = buffer->Unlock();
-@@ -263,13 +297,14 @@ void MediaFoundationAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
+@@ -198,6 +232,8 @@ void MediaFoundationAudioDecoder::Initialize(const AudioDecoderConfig& config,
+   output_cb_ = output_cb;
+ 
+   decoder_.Reset();
++  // The time stamps of another stream mean nothing here.
++  sample_rate_ = 0;
+   HRESULT hr = CreateDecoder();
+   if (FAILED(hr)) {
+     decoder_.Reset();
+@@ -263,13 +299,14 @@ void MediaFoundationAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
      has_reset_ = false;
    }
  
@@ -85742,7 +85763,7 @@ index ed9529f..413b617 100644
      std::move(decode_cb_bound).Run(DecoderStatus::Codes::kFailed);
      return;
    }
-@@ -318,6 +353,7 @@ void MediaFoundationAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
+@@ -318,6 +355,7 @@ void MediaFoundationAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
          discard_helper_->ProcessBuffers(current_buffer_time_info_, nullptr);
      DCHECK(!result);
    }
@@ -85750,7 +85771,7 @@ index ed9529f..413b617 100644
  
    std::move(decode_cb_bound).Run(OkStatus());
  }
-@@ -397,8 +433,17 @@ HRESULT MediaFoundationAudioDecoder::ConfigureOutput() {
+@@ -397,8 +435,17 @@ HRESULT MediaFoundationAudioDecoder::ConfigureOutput() {
    // configuration changed.
    output_sample_.Reset();
    Microsoft::WRL::ComPtr<IMFMediaType> output_type;
@@ -85769,7 +85790,7 @@ index ed9529f..413b617 100644
  
      GUID out_type;
      RETURN_IF_FAILED(output_type->GetGUID(MF_MT_MAJOR_TYPE, &out_type));
-@@ -439,7 +484,7 @@ HRESULT MediaFoundationAudioDecoder::ConfigureOutput() {
+@@ -439,7 +486,7 @@ HRESULT MediaFoundationAudioDecoder::ConfigureOutput() {
        UINT32 wave_format_size;
        RETURN_IF_FAILED(MFCreateWaveFormatExFromMFMediaType(
            output_type.Get(), &wave_format, &wave_format_size));
@@ -85778,7 +85799,7 @@ index ed9529f..413b617 100644
          RETURN_IF_FAILED(decoder_->SetOutputType(0, output_type.Get(), 0));
  
          MFT_OUTPUT_STREAM_INFO info = {0};
-@@ -600,6 +645,15 @@ MediaFoundationAudioDecoder::PumpOutput(PumpState pump_state) {
+@@ -600,6 +647,15 @@ MediaFoundationAudioDecoder::PumpOutput(PumpState pump_state) {
    output_buffer->SetCurrentLength(0);
    output_buffer->Unlock();
  
@@ -85794,7 +85815,7 @@ index ed9529f..413b617 100644
    if (discard_helper_->ProcessBuffers(current_buffer_time_info_,
                                        audio_buffer.get())) {
      base::BindPostTaskToCurrentDefault(output_cb_).Run(std::move(audio_buffer));
-@@ -613,6 +667,7 @@ void MediaFoundationAudioDecoder::ResetTimestampState() {
+@@ -613,6 +669,7 @@ void MediaFoundationAudioDecoder::ResetTimestampState() {
        std::make_unique<AudioDiscardHelper>(sample_rate_, config_.codec_delay(),
                                             /*delayed_discard=*/true);
    discard_helper_->Reset(config_.codec_delay());
