@@ -797,6 +797,75 @@ def part_front(site):
     stop('chromium')
 
 
+def flip(browser, label, *pages):
+    """Goes from tab to tab once a second, then leaves the browser alone."""
+    import pyautogui
+    pyautogui.FAILSAFE = False
+    count, going = len(pages) + 1, threading.Event()
+
+    def turn():
+        number = 0
+        while going.is_set():
+            pyautogui.hotkey('ctrl', str(number % count + 1))
+            number += 1
+            time.sleep(1)
+
+    def memory(when):
+        for process in chromes():
+            if '--type=gpu-process' in ' '.join(process.cmdline()):
+                note(browser, f'GPU memory{label}, {when}, MB', process.memory_full_info().private / 2**20)
+
+    start(browser, *pages)
+    time.sleep(20)
+    to_front()
+    press('win', 'up')
+    press('ctrl', 't')
+    pyautogui.moveTo(900, 720)
+    time.sleep(15)
+    memory('before')
+    going.set()
+    thread = threading.Thread(target=turn, daemon=True)
+    thread.start()
+    for number in range(4):
+        busy(browser, f'a switch every second{label}', 30)
+        memory(f'after {number * 30 + 30} s of switching')
+    attempt(trace, f'{browser} switching{label}', 6)
+    attempt(gpu_dump, f'{browser} switching{label}')
+    going.clear()
+    thread.join()
+    picture(f'{browser} switching{label}')
+    time.sleep(12)
+    busy(browser, f'after the switching{label}', 15)
+    memory('30 s later')
+    time.sleep(30)
+    memory('60 s later')
+    attempt(gpu_dump, f'{browser} after the switching{label}')
+    stop(browser)
+
+
+def flips(*pages, switches=()):
+    EXTRA[:] = ['--use-angle=d3d11-warp', '--ignore-gpu-blocklist', '--enable-gpu-rasterization', *switches]
+    settings = {'zentrix': 'chrome://zentrix', 'chromium': 'chrome://settings'}
+    for browser in BROWSERS:
+        attempt(flip, browser, '', *(pages or [settings[browser]]))
+        stop(browser)
+    set_motion(False)
+    attempt(flip, 'zentrix', ' (motion off)', *(pages or [settings['zentrix']]))
+    stop('zentrix')
+
+
+def part_flip(site):
+    flips()
+
+
+def part_fliplarge(site):
+    flips(switches=['--force-device-scale-factor=1.25'])
+
+
+def part_flipsites(site):
+    flips('https://www.youtube.com/', 'https://mail.google.com/', 'https://steamcommunity.com/')
+
+
 def make_films():
     import imageio_ffmpeg
     make = [imageio_ffmpeg.get_ffmpeg_exe(), '-loglevel', 'error', '-y',
