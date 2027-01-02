@@ -19,7 +19,7 @@ jobs:
         with: { persist-credentials: false }
       - id: read
         run: |
-          jq -e '(.zentrix | test("^[0-9]+$")) and (.chromium | test("^[0-9]+$"))
+          jq -e '(.zentrix | test("^[0-9]+$")) and (.chromium | test("^[0-9]+$")) and (.old | test("^[0-9]+$"))
             and all(.parts[]; test("^[a-z]+$")) and all(.machines[]; type == "number")' speed.json
           echo "settings=$(jq -c . speed.json)" >> "$GITHUB_OUTPUT"
   measure:
@@ -48,6 +48,13 @@ jobs:
           name: chromium-win-x64
           path: D:/chromium
           run-id: ${{ fromJSON(needs.list.outputs.settings).chromium }}
+          github-token: ${{ github.token }}
+      - if: startsWith(matrix.part, 'compare')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zentrix-win-x64
+          path: D:/old
+          run-id: ${{ fromJSON(needs.list.outputs.settings).old }}
           github-token: ${{ github.token }}
       - name: Measure
         run: |

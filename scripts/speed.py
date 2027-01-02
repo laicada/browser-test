@@ -22,6 +22,8 @@ import websocket
 
 PART, MACHINE = sys.argv[1], int(sys.argv[2])
 BROWSERS = {name: Path(f'D:/{name}/Chrome-bin/chrome.exe') for name in ('chromium', 'zentrix')}
+if PART.startswith('compare'):  # Two builds of Zentrix.
+    BROWSERS = {name: Path(f'D:/{name}/Chrome-bin/chrome.exe') for name in ('old', 'zentrix')}
 if MACHINE % 2 == 0:  # Whoever goes first should not always be the same one.
     BROWSERS = dict(reversed(BROWSERS.items()))
 FOLDER = Path('D:/speed')
@@ -294,6 +296,9 @@ def busy(browser, what, seconds, action=None):
     dwm = share.pop('dwm', 0)
     note(browser, what + ', % of a core', sum(share.values()))
     note(browser, what + ', wakes a second', switches)
+    for kind in ('browser', 'gpu-process'):
+        if kind in share:
+            note(browser, f'{what}, {kind} alone, %', share[kind])
     print(f'    by the ordinary clock {clock:.2f}%', end='')
     print('   ', ', '.join(f'{k} {v:.2f}%' for k, v in sorted(share.items())), f'; dwm {dwm:.2f}%', flush=True)
 
@@ -866,6 +871,59 @@ def part_flipsites(site):
     flips('https://www.youtube.com/', 'https://mail.google.com/', 'https://steamcommunity.com/')
 
 
+def compare(browser, site, label):
+    """What moves in Zentrix, and the rest after it."""
+    import pyautogui
+    pyautogui.FAILSAFE = False
+
+    def scene(name, seconds, action=None):
+        busy(browser, name + label, seconds, action)
+
+    def turns(count, pause, times):
+        for number in range(times):
+            pyautogui.hotkey('ctrl', str(number % count + 1))
+            time.sleep(pause)
+
+    def ready():
+        time.sleep(15)
+        to_front()
+        press('win', 'up')
+        pyautogui.moveTo(900, 720)
+        time.sleep(4)
+
+    start(browser, 'chrome://zentrix')
+    ready()
+    scene('first 10 s of a new tab', 10, lambda: press('ctrl', 't'))
+    time.sleep(8)
+    scene('new tab at rest', 20)
+    attempt(trace, f'{browser} new tab at rest{label}', 5)
+    scene('settings and new tab, a switch every second', 30, lambda: turns(2, 1, 28))
+    time.sleep(14)
+    scene('rest after the switches', 15)
+    attempt(trace, f'{browser} rest after the switches{label}', 5)
+    stop(browser)
+    start(browser, *(f'{site}tab{n}' for n in range(8)))
+    ready()
+    scene('40 switches of ordinary tabs in 20 s', 21, lambda: turns(8, .5, 40))
+    stop(browser)
+
+
+def compares(site, label, *switches):
+    EXTRA[:] = ['--use-angle=d3d11-warp', '--ignore-gpu-blocklist', '--enable-gpu-rasterization', *switches]
+    for number in range(2):
+        for browser in BROWSERS:
+            attempt(compare, browser, site, label)
+            stop(browser)
+
+
+def part_compare(site):
+    compares(site, '')
+
+
+def part_comparelarge(site):
+    compares(site, ' (125%)', '--force-device-scale-factor=1.25')
+
+
 def make_films():
     import imageio_ffmpeg
     make = [imageio_ffmpeg.get_ffmpeg_exe(), '-loglevel', 'error', '-y',
@@ -944,7 +1002,7 @@ def main():
     globals()['part_' + PART](f'http://127.0.0.1:{server.server_port}/')
     print('SUMMARY (median, lowest, highest)')
     for what in dict.fromkeys(what for what, _ in results):
-        for browser in ('chromium', 'zentrix'):
+        for browser in ('chromium', 'old', 'zentrix'):
             values = results.get((what, browser))
             if values:
                 print(f'SUMMARY {what} | {browser} | {statistics.median(values):.1f} | '
