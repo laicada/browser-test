@@ -85816,6 +85816,26 @@ index 5cff3a4..739b24a 100644
  };
  
  }  // namespace media
+diff --git a/media/renderers/audio_renderer_impl.cc b/media/renderers/audio_renderer_impl.cc
+index 188d763..6caf000 100644
+--- a/media/renderers/audio_renderer_impl.cc
++++ b/media/renderers/audio_renderer_impl.cc
+@@ -705,6 +705,15 @@ void AudioRendererImpl::OnDeviceInfoReceived(
+     expecting_config_changes_ = true;
+   }
+ #endif  // BUILDFLAG(ENABLE_PLATFORM_AC3_EAC3_AUDIO) && BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN)
++  // HE-AAC that is not named as such (web radio, for one) shows half of its
++  // rate and maybe of its channels here. Zentrix' decoder, the one of Windows,
++  // finds out the real ones in the first frame.
++  if (current_decoder_config_.codec() == AudioCodec::kAAC &&
++      current_decoder_config_.samples_per_second() <= 24000) {
++    expecting_config_changes_ = true;
++  }
++#endif  // BUILDFLAG(IS_WIN)
+ 
+   bool use_stream_params =
+       !expecting_config_changes_ || !hw_params.IsValid() ||
 diff --git a/third_party/blink/common/features.cc b/third_party/blink/common/features.cc
 index 15463df..35b2310 100644
 --- a/third_party/blink/common/features.cc

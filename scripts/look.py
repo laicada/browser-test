@@ -106,7 +106,7 @@ MEDIA = Path(__file__).parent / 'media'
 # Plays a picture with a tone of 1000 Hz in several formats and tells what came
 # out. The WebM has always worked and shows that the page itself is right.
 CODECS = """<!doctype html><meta charset=utf-8><title>Codecs</title>
-<body style="background:#123;color:#fff;font:17px monospace;white-space:pre-wrap;overflow-wrap:anywhere"><pre id=out></pre><script>
+<body style="background:#123;color:#fff;font:17px monospace"><pre id=out style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><script>
 const pieces = 'video/mp4; codecs="avc1.64000c, mp4a.40.2"';
 const say = text => out.textContent += text + '\\n';
 const wait = ms => new Promise(done => setTimeout(done, ms));
