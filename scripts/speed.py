@@ -533,7 +533,130 @@ def part_scenes(site):
     stop('zentrix')
 
 
-def part_video(site):
+def origin(args):
+    """Where in the code a task was asked for."""
+    if isinstance(args, dict):
+        for key in ('function_name', 'src_func'):
+            if key in args:
+                return f"{args.get('file_name', args.get('src_file', '?'))}: {args[key]}"
+        for value in args.values():
+            if found := origin(value):
+                return found
+    return None
+
+
+def trace(name, seconds=10):
+    """What the processes do while nobody does anything."""
+    with urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json/version') as answer:
+        link = Link(json.load(answer))
+    link.ask('Tracing.start', traceConfig={'includedCategories': [
+        'toplevel', 'cc', 'viz', 'gpu', 'views', 'ui', 'browser', 'base'], 'excludedCategories': ['*']})
+    time.sleep(seconds)
+    link.ask('Tracing.end')
+    while not any(m.get('method') == 'Tracing.tracingComplete' for _, m in link.events[-5:]):
+        link.events.append((0, json.loads(link.socket.recv())))
+    events = [e for _, m in link.events if m.get('method') == 'Tracing.dataCollected' for e in m['params']['value']]
+    link.close()
+    processes, threads = {}, {}
+    for event in events:
+        if event.get('name') == 'process_name':
+            processes[event['pid']] = event['args']['name']
+        if event.get('name') == 'thread_name':
+            threads[event['pid'], event['tid']] = event['args']['name']
+    tasks, names = {}, {}
+    for event in events:
+        kind = processes.get(event.get('pid'), '?')
+        if event.get('ph') not in ('X', 'B', 'I', 'i') or kind not in ('Browser', 'GPU Process', 'Renderer'):
+            continue
+        thread = threads.get((event['pid'], event['tid']), '?')
+        for where, key in ((names, (kind, event['name'])), (tasks, (kind, thread, origin(event.get('args'))))):
+            if where is tasks and not key[2]:
+                continue
+            row = where.setdefault(key, [0, 0])
+            row[0] += 1
+            row[1] += event.get('dur', 0) / 1000
+    for title, rows in (('TASKS', tasks), ('EVENTS', names)):
+        print(f'{title} {name}: times a second, ms of work a second', flush=True)
+        for key, (count, spent) in sorted(rows.items(), key=lambda r: -r[1][1])[:28]:
+            print(f'    {count / seconds:7.1f} {spent / seconds:8.2f}  {" | ".join(key)}')
+    sys.stdout.flush()
+
+
+def sizes(browser, what):
+    total = 0
+    for process in chromes():
+        try:
+            line, info = ' '.join(process.cmdline()), process.memory_full_info()
+        except psutil.Error:
+            continue
+        kind = line.split('--type=')[1].split()[0] if '--type=' in line else 'browser'
+        if '--utility-sub-type=' in line:
+            kind += ' ' + line.split('--utility-sub-type=')[1].split()[0]
+        total += info.uss
+        print(f'    SIZE {browser} {what} | {kind} | {info.uss / 2**20:.0f} MB')
+    note(browser, what + ', MB', total / 2**20)
+
+
+def rest(browser, site, number):
+    """YouTube and the settings are open, nothing plays: as the owner had it."""
+    import pyautogui
+    pyautogui.FAILSAFE = False
+    settings = 'chrome://zentrix' if browser == 'zentrix' else 'chrome://settings'
+
+    def scene(name, traced=True):
+        if number == 0:
+            picture(f'{browser} {name}')
+        busy(browser, name, 25)
+        sizes(browser, name)
+        if number == 0 and traced:
+            attempt(trace, f'{browser} {name}')
+
+    start(browser, 'https://www.youtube.com/')
+    time.sleep(20)
+    to_front()
+    press('win', 'up')
+    pyautogui.moveTo(900, 700)
+    time.sleep(10)
+    scene('YouTube in front')
+    Link(targets()[0]).ask('Page.navigate', url='https://www.youtube.com/watch?v=aqz-KE-bpKQ')
+    time.sleep(20)
+    tab = Link(targets()[0])
+    print('    film:', tab.run('(() => { const v = document.querySelector("video"); if (!v) return "no video";'
+                              ' const t = [v.currentTime, v.paused, v.readyState]; v.pause(); return String(t); })()'))
+    tab.close()
+    time.sleep(8)
+    scene('YouTube film on pause')
+    open_tab(settings)
+    time.sleep(12)
+    to_front()
+    scene('YouTube and settings')
+    press('shift', 'esc')
+    time.sleep(5)
+    scene('YouTube, settings, task manager')
+    stop(browser)
+    start(browser, site + 'video-film.webm')
+    time.sleep(10)
+    tab = Link(targets()[0])
+    tab.run('document.querySelector("video").play().then(() => 1)')
+    time.sleep(4)
+    tab.run('document.querySelector("video").pause()')
+    tab.close()
+    to_front()
+    press('win', 'up')
+    pyautogui.moveTo(900, 700)
+    time.sleep(8)
+    scene('our film on pause')
+
+
+def part_rest(site):
+    make_films()
+    for number in range(2):
+        for browser in BROWSERS:
+            attempt(rest, browser, site, number)
+            stop(browser)
+
+
+def make_films():
     import imageio_ffmpeg
     make = [imageio_ffmpeg.get_ffmpeg_exe(), '-loglevel', 'error', '-y',
             '-f', 'lavfi', '-i', 'mandelbrot=size=1920x1080:rate=30', '-f', 'lavfi', '-i', 'sine=300',
@@ -542,6 +665,10 @@ def part_video(site):
                     '-c:a', 'libopus', str(FOLDER / 'film.webm')], check=True)
     subprocess.run([*make, '-c:v', 'libx264', '-preset', 'veryfast', '-c:a', 'aac', '-movflags', 'faststart',
                     str(FOLDER / 'film.mp4')], check=True)
+
+
+def part_video(site):
+    make_films()
     for number in range(3):
         for browser in BROWSERS:
             for film in ('film.webm', 'film.mp4'):
