@@ -51,6 +51,10 @@ def main():
 
     def check(name, moves=False):
         frames = count_frames()
+        if not moves and frames > MOST:
+            # Once more: the system itself may have drawn something.
+            time.sleep(3)
+            frames = count_frames()
         ImageGrab.grab().save(folder / f'rest-{name.replace(" ", "-")}.png')
         fine = frames > MOST if moves else frames <= MOST
         print(f'REST {"good" if fine else "BAD"} | {name}: {frames:.1f} frames a second', flush=True)

@@ -112,6 +112,13 @@ jobs:
         run: |
           python -m pip install --quiet --disable-pip-version-check pyautogui==0.9.54 pillow websocket-client==1.8.0
           python scripts/rest.py D:/dist/Chrome-bin/chrome.exe D:/rest
+      - name: Keep the pictures of the rest
+        if: failure() && steps.build.outputs.state == 'finished'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rest
+          path: D:/rest/*.png
+          retention-days: 7
       - name: Report a failed build
         if: steps.build.outputs.state == 'failed'
         run: throw 'The build failed. Its progress is saved, see README.md for how to continue.'

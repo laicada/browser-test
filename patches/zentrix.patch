@@ -17767,10 +17767,10 @@ index 0000000..f8eb428
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.cc b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
 new file mode 100644
-index 0000000..4cbca8e
+index 0000000..f7ac317
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
-@@ -0,0 +1,1705 @@
+@@ -0,0 +1,1707 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -19303,6 +19303,8 @@ index 0000000..4cbca8e
 +    area.Union(gfx::ToEnclosingRect(middle));
 +  }
 +  area.Outset(kGlowMargin);
++  // On whole pixels, like the layer of the ring, see GetLayerBounds().
++  area.Union(gfx::Rect(GetLayerBounds(gfx::RectF(area)).origin(), gfx::Size(1, 1)));
 +  ring_->SetBoundsRect(area);
 +  ring_->Refresh();
 +  gfx::Rect inside = line;
@@ -19972,10 +19974,10 @@ index 0000000..e8788b5
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_paint.h b/chrome/browser/ui/views/zentrix/zentrix_paint.h
 new file mode 100644
-index 0000000..99e4ed7
+index 0000000..9116c8c
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_paint.h
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,64 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -20011,8 +20013,9 @@ index 0000000..99e4ed7
 +               const Palette& palette,
 +               float glow_opacity = 1.f);
 +
-+// Whether a movement that was painted at `last` can leave out this frame. At most
-+// about a hundred frames a second are worth their price, on any screen.
++// Whether a movement that was painted at `last` can leave out this frame. A screen
++// with more than about a hundred frames a second shows every second or third of
++// them, so that no movement costs more there.
 +bool CanSkipFrame(base::TimeTicks last);
 +
 +// A line of about `width` that fills whole pixels at any scale of the screen.
