@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -497,7 +498,7 @@ def is_running(name):
                                   capture_output=True, text=True).stdout
 
 
-def install(site):
+def install(site, installer=INSTALLER):
     """The installer, the first launch and an update, like on a person's computer."""
     home = Path(os.environ['LOCALAPPDATA']) / 'Zentrix'
     installed = home / 'Application' / 'chrome.exe'
@@ -509,7 +510,14 @@ def install(site):
     for name in ('Zentrix Lists', 'Default'):
         (old / name).mkdir(parents=True, exist_ok=True)
     (old / 'Default' / 'kept.txt').write_text('kept')
-    setup = subprocess.Popen([str(INSTALLER), '--verbose-logging'])
+    if installer != INSTALLER:
+        marks = [{'type': 'url', 'id': str(10 + n), 'name': f'Mark {n}', 'url': f'https://example.com/{n}'}
+                 for n in range(8)]
+        folders = {name: {'type': 'folder', 'id': str(n + 1), 'name': name, 'children': []}
+                   for n, name in enumerate(('bookmark_bar', 'other', 'synced'))}
+        folders['bookmark_bar']['children'] = marks
+        (old / 'Default' / 'Bookmarks').write_text(json.dumps({'version': 1, 'roots': folders}))
+    setup = subprocess.Popen([str(installer), '--verbose-logging'])
     wait_for('The installer opens', lambda: is_running('setup.exe'), 60)
     shot('40-installer', 3)
     pyautogui.click(left + 190, top + 366)
@@ -560,6 +568,21 @@ def install(site):
     pyautogui.write('chrome://version', interval=.03)
     pyautogui.hotkey('enter')
     shot('42b-after-the-update', 5)
+    if installer != INSTALLER:
+        pyautogui.hotkey('ctrl', 't')
+        time.sleep(2)
+        pyautogui.click(work[0] // 2, 44 + round((work[1] - 48 - 44) * .4))
+        shot('42c-the-shortcuts-are-there', 2)
+        pyautogui.hotkey('ctrl', 'shift', 'w')
+        wait_for('The updated browser ends', lambda: not is_running('chrome.exe'), 20)
+        data = home / 'User Data'
+        marks = json.loads((data / 'Default' / 'Bookmarks').read_text(encoding='utf-8'))
+        state = json.loads((data / 'Default' / 'Preferences').read_text(encoding='utf-8'))
+        print('UPDATE: bookmarks', [m['name'] for m in marks['roots']['bookmark_bar']['children']],
+              'kept file', (data / 'Default' / 'kept.txt').exists(),
+              'exit', state.get('profile', {}).get('exit_type'),
+              'crashes', [p.name for p in data.glob('Crashpad/reports/*.dmp')],
+              'version', [p.name for p in installed.parent.glob('1*')], flush=True)
     subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
 
 
@@ -1420,8 +1443,17 @@ def look_rough():
     check('window closed while dragging')
 
     start()
+    for count in range(4, 11):
+        add(count, 'ABCDEFGHIJK'[count])
+    shot('76a-eleven')
+    pyautogui.click(*middle)
+    time.sleep(1)
+    key('ctrl', 'shift', 'w')
+    check('eleven in order')
+
+    start()
     shot('76-last')
-    hold(0, 5)
+    hold(0, 12)
     pyautogui.mouseUp()
     time.sleep(1)
     key('ctrl', 'shift', 'w')
@@ -1531,6 +1563,15 @@ try:
     elif '--shortcuts' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_shortcuts()
+    elif '--from-released' in sys.argv:
+        # The way everyone goes: the published browser takes this build.
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        released = FOLDER.parent / 'released.exe'
+        urllib.request.urlretrieve('https://github.com/laicada/browser-test/releases/latest/download/'
+                                   'Zentrix-Setup.exe', released)
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        install(f'http://127.0.0.1:{server.server_port}', released)
     elif '--rough' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_rough()
