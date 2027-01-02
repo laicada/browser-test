@@ -86598,6 +86598,24 @@ index fe5adb0..d59ad3f 100644
      &ff_flac_decoder,
      &ff_mp3_decoder,
      &ff_vorbis_decoder,
+diff --git a/third_party/ffmpeg/libavcodec/aac_ac3_parser.c b/third_party/ffmpeg/libavcodec/aac_ac3_parser.c
+index 51c8012..e3bdd0c 100644
+--- a/third_party/ffmpeg/libavcodec/aac_ac3_parser.c
++++ b/third_party/ffmpeg/libavcodec/aac_ac3_parser.c
+@@ -154,6 +154,13 @@ get_next:
+ 
+             if (avctx->profile == AV_PROFILE_UNKNOWN)
+                 avctx->profile = hdr.object_type - 1;
++            /* Zentrix has no AAC decoder here that would find these out. The
++               decoder of Windows corrects them for HE-AAC. */
++            if (!avctx->sample_rate)
++                avctx->sample_rate = hdr.sample_rate;
++            if (!avctx->ch_layout.nb_channels && hdr.chan_config)
++                av_channel_layout_default(&avctx->ch_layout,
++                                          hdr.chan_config == 7 ? 8 : hdr.chan_config);
+             /* ADTS does not support USAC */
+             s1->key_frame = 1;
+             bit_rate = hdr.bit_rate;
 diff --git a/ui/base/resource/resource_bundle.cc b/ui/base/resource/resource_bundle.cc
 index 5816bce..f10a5e5 100644
 --- a/ui/base/resource/resource_bundle.cc
