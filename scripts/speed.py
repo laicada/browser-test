@@ -5,6 +5,7 @@ Lines that start with RESULT hold one number each: part, browser, what, value.""
 import ctypes
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -42,6 +43,7 @@ requestAnimationFrame(() => requestAnimationFrame(() => fetch('/painted')));
 VIDEO = '''<!doctype html><title>Video</title><style>body{margin:0;background:#000}video{width:100%%}</style>
 <video src="/%s" loop></video>'''
 painted = []
+EXTRA = []  # More switches for every start.
 SECOND = 1  # Cycles in a second, counted in main().
 results = {}
 
@@ -114,7 +116,7 @@ def start(browser, *pages, port=True):
     options = [f'--remote-debugging-port={PORT}', '--remote-allow-origins=*'] if port else []
     return subprocess.Popen([str(BROWSERS[browser]), f'--user-data-dir={profile(browser)}', '--no-first-run',
                              '--no-default-browser-check', '--lang=en-US', '--force-prefers-no-reduced-motion',
-                             '--window-position=0,0', '--window-size=1280,900', *options, *pages],
+                             '--window-position=0,0', '--window-size=1280,900', *EXTRA, *options, *pages],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -654,6 +656,81 @@ def part_rest(site):
         for browser in BROWSERS:
             attempt(rest, browser, site, number)
             stop(browser)
+
+
+def gpu_dump(name):
+    """What the memory of the GPU process is taken by."""
+    with urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json/version') as answer:
+        link = Link(json.load(answer))
+    link.ask('Tracing.start', traceConfig={
+        'includedCategories': ['disabled-by-default-memory-infra'], 'excludedCategories': ['*'],
+        'memoryDumpConfig': {'triggers': []}})
+    link.ask('Tracing.requestMemoryDump', levelOfDetail='detailed')
+    link.ask('Tracing.end')
+    while not any(m.get('method') == 'Tracing.tracingComplete' for _, m in link.events[-5:]):
+        link.events.append((0, json.loads(link.socket.recv())))
+    events = [e for _, m in link.events if m.get('method') == 'Tracing.dataCollected' for e in m['params']['value']]
+    link.close()
+    processes = {e['pid']: e['args']['name'] for e in events if e.get('name') == 'process_name'}
+    for kind in ('GPU Process', 'Browser'):
+        rows = {}
+        for event in events:
+            if processes.get(event.get('pid')) != kind:
+                continue
+            for path, info in event.get('args', {}).get('dumps', {}).get('allocators', {}).items():
+                size = info.get('attrs', {}).get('size')
+                if size and path.count('/') <= 2:
+                    path = re.sub(r'0x[0-9a-fA-F]+|[0-9A-F]{8,}|\d+', 'N', path)
+                    row = rows.setdefault(path, [0, 0])
+                    row[0] += 1
+                    row[1] += int(size['value'], 16) / 2**20
+        print(f'INSIDE {name}, {kind}', flush=True)
+        for path, (count, size) in sorted(rows.items(), key=lambda r: -r[1][1])[:22]:
+            print(f'    {size:8.1f} MB {count:5} x {path}')
+    sys.stdout.flush()
+
+
+def owner(browser, label, traced):
+    """A new tab in front of YouTube, a mailbox and Steam, for some minutes."""
+    import pyautogui
+    pyautogui.FAILSAFE = False
+    start(browser, 'https://www.youtube.com/', 'https://mail.google.com/', 'https://steamcommunity.com/')
+    time.sleep(25)
+    to_front()
+    press('win', 'up')
+    press('ctrl', 't')
+    pyautogui.moveTo(900, 700)
+    time.sleep(15)
+    picture(f'{browser}{label}')
+    for turn in range(6):
+        busy(browser, f'new tab and 3 sites{label}, minute {turn / 2:.1f}', 27)
+        for process in chromes():
+            line = ' '.join(process.cmdline())
+            if '--type=' not in line or '--type=gpu-process' in line:
+                info = process.memory_full_info()
+                kind = 'GPU' if '--type=' in line else 'browser'
+                note(browser, f'{kind} memory{label}, minute {turn / 2:.1f}, MB', info.private / 2**20)
+        if turn in (0, 5):
+            attempt(gpu_dump, f'{browser}{label} minute {turn / 2}')
+    sizes(browser, 'new tab and 3 sites' + label)
+    if traced:
+        attempt(trace, f'{browser} new tab and 3 sites{label}')
+    stop(browser)
+
+
+def part_owner(site):
+    for browser in BROWSERS:
+        attempt(owner, browser, '', True)
+        stop(browser)
+    set_motion(False)
+    attempt(owner, 'zentrix', ' (motion off)', True)
+    stop('zentrix')
+
+
+def part_ownergpu(site):
+    """The same, drawn the way a video card does it, by the one that Windows imitates."""
+    EXTRA.extend(['--use-angle=d3d11-warp', '--ignore-gpu-blocklist', '--enable-gpu-rasterization'])
+    part_owner(site)
 
 
 def make_films():
