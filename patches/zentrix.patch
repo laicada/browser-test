@@ -17767,10 +17767,10 @@ index 0000000..f8eb428
 +#endif  // CHROME_BROWSER_UI_VIEWS_ZENTRIX_ZENTRIX_MENU_H_
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.cc b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
 new file mode 100644
-index 0000000..f255a98
+index 0000000..4cbca8e
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.cc
-@@ -0,0 +1,1652 @@
+@@ -0,0 +1,1705 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17898,6 +17898,23 @@ index 0000000..f255a98
 +constexpr base::TimeDelta kScrimFade = base::Milliseconds(200);
 +constexpr base::TimeDelta kLongestAnimation = base::Minutes(10);
 +
++// Where a layer of its own goes for something that moves. Steps of 4 DIPs are
++// whole pixels at every usual scale, so nothing trembles on its way, and with
++// few different sizes the memory of the last frame is used again.
++gfx::Rect GetLayerBounds(const gfx::RectF& area) {
++  constexpr float kStep = 4;
++  constexpr float kSizes = 64;
++  const float x = std::floor(area.x() / kStep) * kStep;
++  const float y = std::floor(area.y() / kStep) * kStep;
++  return gfx::Rect(x, y, std::ceil((area.right() - x) / kSizes) * kSizes,
++                   std::ceil((area.bottom() - y) / kSizes) * kSizes);
++}
++
++// How far PaintRing() paints around a ring with this glow.
++float GetGlowReach(float glow) {
++  return 1.7f * glow * GetGlowPower() + 4;
++}
++
 +int GetStripHeight() {
 +  return GetLayoutConstant(LayoutConstant::kTabStripHeight) -
 +         GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap);
@@ -18009,45 +18026,25 @@ index 0000000..f255a98
 +BEGIN_METADATA(Overlay, HomeView)
 +END_METADATA
 +
-+// Paints the ring and holds the toolbar while the ring is a line.
-+class Overlay::RingView : public views::View,
-+                          public views::ViewTargeterDelegate {
-+  METADATA_HEADER(RingView, views::View)
++// The ring as it is seen. Its layer is only as large as the ring with its light
++// and goes along with it, so a frame costs as little in a large window.
++class Overlay::ShapeView : public views::View {
++  METADATA_HEADER(ShapeView, views::View)
 +
 + public:
-+  explicit RingView(Overlay* overlay) : overlay_(overlay) {
-+    SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
++  explicit ShapeView(Overlay* overlay) : overlay_(overlay) {
 +    SetPaintToLayer();
 +    layer()->SetFillsBoundsOpaquely(false);
-+    layer()->SetName("ZentrixRing");
-+    const std::u16string name =
-+        IsRussian() ? u"Адрес и поиск" : u"Address and search";
-+    GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
-+    GetViewAccessibility().SetName(name);
-+  }
-+
-+  // views::ViewTargeterDelegate:
-+  bool DoesIntersectRect(const views::View* target,
-+                         const gfx::Rect& rect) const override {
-+    gfx::Rect in_overlay = rect;
-+    in_overlay.Offset(x(), y());
-+    return overlay_->IsRingHit(in_overlay);
-+  }
-+
-+  // Paints anew the place where the ring was and the place where it is.
-+  void Refresh() {
-+    gfx::Rect now = gfx::ToEnclosingRect(ToLocal(overlay_->GetRingRect()));
-+    now.Outset(kGlowMargin);
-+    gfx::Rect changed = now;
-+    changed.Union(painted_);
-+    painted_ = now;
-+    SchedulePaintInRect(changed);
++    layer()->SetName("ZentrixShape");
++    SetCanProcessEventsWithinSubtree(false);
++    GetViewAccessibility().SetIsInvisible(true);
 +  }
 +
 +  // views::View:
 +  void OnPaint(gfx::Canvas* canvas) override {
 +    const Palette palette = overlay_->GetSitePalette();
-+    const gfx::RectF rect = ToLocal(overlay_->GetRingRect());
++    gfx::RectF rect = overlay_->GetRingRect();
++    rect.Offset(-parent()->x() - x(), -parent()->y() - y());
 +    const float busy = overlay_->busy_.value;
 +    gfx::ScopedCanvas scoped(canvas);
 +    if (const float part = overlay_->GetDrawnPart(); part < 1) {
@@ -18102,6 +18099,51 @@ index 0000000..f255a98
 +    draw_arc(palette.edge, 2.2f, busy);
 +  }
 +
++ private:
++  const raw_ptr<Overlay> overlay_;
++};
++
++BEGIN_METADATA(Overlay, ShapeView)
++END_METADATA
++
++// Takes the mouse for the ring and holds the toolbar while the ring is a line.
++class Overlay::RingView : public views::View,
++                          public views::ViewTargeterDelegate {
++  METADATA_HEADER(RingView, views::View)
++
++ public:
++  explicit RingView(Overlay* overlay) : overlay_(overlay) {
++    SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
++    // Nothing is painted here, this only keeps what is inside together.
++    SetPaintToLayer(ui::LAYER_NOT_DRAWN);
++    layer()->SetName("ZentrixRing");
++    shape_ = AddChildView(std::make_unique<ShapeView>(overlay));
++    const std::u16string name =
++        IsRussian() ? u"Адрес и поиск" : u"Address and search";
++    GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
++    GetViewAccessibility().SetName(name);
++  }
++
++  // views::ViewTargeterDelegate:
++  bool DoesIntersectRect(const views::View* target,
++                         const gfx::Rect& rect) const override {
++    gfx::Rect in_overlay = rect;
++    in_overlay.Offset(x(), y());
++    return overlay_->IsRingHit(in_overlay);
++  }
++
++  // Paints the ring anew where it is now.
++  void Refresh() {
++    const gfx::RectF ring = overlay_->GetRingRect();
++    gfx::RectF lit = ring;
++    lit.Outset(GetGlowReach(std::max(0.f, overlay_->glow_.value)));
++    gfx::Rect area = GetLayerBounds(lit);
++    area.Offset(-x(), -y());
++    shape_->SetBoundsRect(area);
++    shape_->SchedulePaint();
++  }
++
++  // views::View:
 +  bool OnMousePressed(const ui::MouseEvent& event) override {
 +    if (event.IsOnlyMiddleMouseButton()) {
 +      TogglePlayback(overlay_->browser_view_->GetProfile());
@@ -18139,13 +18181,8 @@ index 0000000..f255a98
 +  }
 +
 + private:
-+  gfx::RectF ToLocal(gfx::RectF rect) const {
-+    rect.Offset(-x(), -y());
-+    return rect;
-+  }
-+
 +  const raw_ptr<Overlay> overlay_;
-+  gfx::Rect painted_;
++  raw_ptr<ShapeView> shape_ = nullptr;
 +};
 +
 +BEGIN_METADATA(Overlay, RingView)
@@ -18163,10 +18200,21 @@ index 0000000..f255a98
 +    GetViewAccessibility().SetIsInvisible(true);
 +  }
 +
++  // Paints the light anew where it is now.
++  void Refresh() {
++    const float left = overlay_->light_left_.value;
++    const float right = std::max(left, overlay_->light_right_.value);
++    gfx::Rect area = GetLayerBounds(gfx::RectF(left, 0, right - left, 1));
++    area.set_y(GetStripHeight() - 15);
++    area.set_height(kLightHeight);
++    SetBoundsRect(area);
++    SchedulePaint();
++  }
++
 +  // views::View:
 +  void OnPaint(gfx::Canvas* canvas) override {
-+    const float left = overlay_->light_left_.value;
-+    const float right = overlay_->light_right_.value;
++    const float left = overlay_->light_left_.value - x();
++    const float right = overlay_->light_right_.value - x();
 +    if (right - left < 4) {
 +      return;
 +    }
@@ -18362,8 +18410,8 @@ index 0000000..f255a98
 +}
 +
 +void Overlay::Repaint() {
-+  ring_->SchedulePaint();
-+  light_->SchedulePaint();
++  ring_->Refresh();
++  light_->Refresh();
 +}
 +
 +Palette Overlay::GetSitePalette() const {
@@ -19090,7 +19138,7 @@ index 0000000..f255a98
 +void Overlay::Layout(PassKey) {
 +  const int strip = GetStripHeight();
 +  scrim_->SetBounds(0, strip, width(), std::max(0, height() - strip));
-+  light_->SetBounds(0, strip - 15, width(), kLightHeight);
++  light_->Refresh();
 +  downloads_->SetBounds(kDownloadsX, 0, kDownloadsSpace, strip);
 +  if (!pinned_->is_attached()) {
 +    // It moves the tabs, which can't be done in the middle of a layout.
@@ -19118,8 +19166,8 @@ index 0000000..f255a98
 +  const Palette palette =
 +      GetPalette(GetColorProvider()->GetColor(ui::kColorFrameActive));
 +  scrim_->SetBackground(views::CreateSolidBackground(palette.scrim));
-+  ring_->SchedulePaint();
-+  light_->SchedulePaint();
++  ring_->Refresh();
++  light_->Refresh();
 +}
 +
 +void Overlay::VisibilityChanged(views::View* starting_from, bool is_visible) {
@@ -19178,10 +19226,12 @@ index 0000000..f255a98
 +  last_frame_ = now;
 +
 +  bool moving = false;
-+  for (Spring* spring :
-+       {&center_x_, &center_y_, &width_, &height_, &edge_, &glow_}) {
-+    moving |= spring->Step(seconds);
++  // The end of a movement is too slow to be seen.
++  for (Spring* spring : {&center_x_, &center_y_, &width_, &height_}) {
++    moving |= spring->Step(seconds, .15f);
 +  }
++  moving |= edge_.Step(seconds);
++  moving |= glow_.Step(seconds);
 +  moving |= busy_.Step(seconds, .005f);
 +
 +  // The edge that leads hurries and the other one catches up, so the light
@@ -19189,8 +19239,8 @@ index 0000000..f255a98
 +  const bool to_right = light_left_.target > light_left_.value;
 +  light_left_.stiffness = to_right ? 210 : 560;
 +  light_right_.stiffness = to_right ? 560 : 210;
-+  bool light_moving = light_left_.Step(seconds);
-+  light_moving |= light_right_.Step(seconds);
++  bool light_moving = light_left_.Step(seconds, .2f);
++  light_moving |= light_right_.Step(seconds, .2f);
 +
 +  if (busy_.target > 0 && now - loading_began_ > kMostLoading) {
 +    // Some pages never end loading.
@@ -19201,13 +19251,15 @@ index 0000000..f255a98
 +      busy_.target > 0 && !IsCalm();
 +  // The light that runs around the small ring is slow, half of the frames do.
 +  // The last frame of a movement always counts.
-+  if (moving || was_moving_ || !spinning || now - painted_at_ > kSpinStep) {
++  // While only the light goes to another tab the ring isn't painted.
++  if (moving || was_moving_ || !drawing_since_.is_null() ||
++      (spinning && now - painted_at_ > kSpinStep)) {
 +    painted_at_ = now;
 +    ApplyFrame();
 +  }
 +  was_moving_ = moving;
 +  if (light_moving || light_was_moving_) {
-+    light_->SchedulePaint();
++    light_->Refresh();
 +  }
 +  light_was_moving_ = light_moving;
 +  const bool drawing = GetDrawnPart() < 1;
@@ -19252,6 +19304,7 @@ index 0000000..f255a98
 +  }
 +  area.Outset(kGlowMargin);
 +  ring_->SetBoundsRect(area);
++  ring_->Refresh();
 +  gfx::Rect inside = line;
 +  if (home_) {
 +    inside.Inset(gfx::Insets::VH((kHomeLineHeight - kLineHeight) / 2, 6));
@@ -19342,7 +19395,7 @@ index 0000000..f255a98
 +    light_placed_ = true;
 +    light_left_.Snap();
 +    light_right_.Snap();
-+    light_->SchedulePaint();
++    light_->Refresh();
 +  }
 +  Animate();
 +}
@@ -19416,7 +19469,7 @@ index 0000000..f255a98
 +    PlaceRingView();
 +  }
 +  ApplyFrame();
-+  light_->SchedulePaint();
++  light_->Refresh();
 +}
 +
 +BEGIN_METADATA(Overlay)
@@ -19425,10 +19478,10 @@ index 0000000..f255a98
 +}  // namespace zentrix
 diff --git a/chrome/browser/ui/views/zentrix/zentrix_overlay.h b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
 new file mode 100644
-index 0000000..1e73f34
+index 0000000..6e0c3ce
 --- /dev/null
 +++ b/chrome/browser/ui/views/zentrix/zentrix_overlay.h
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,243 @@
 +// Copyright 2026 The Zentrix Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -19534,6 +19587,7 @@ index 0000000..1e73f34
 +  class HomeView;
 +  class PressView;
 +  class RingView;
++  class ShapeView;
 +  class LightView;
 +  class BoundsObserver;
 +
