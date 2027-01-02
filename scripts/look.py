@@ -106,7 +106,7 @@ MEDIA = Path(__file__).parent / 'media'
 # Plays a picture with a tone of 1000 Hz in several formats and tells what came
 # out. The WebM has always worked and shows that the page itself is right.
 CODECS = """<!doctype html><meta charset=utf-8><title>Codecs</title>
-<body style="background:#123;color:#fff;font:17px monospace"><pre id=out></pre><script>
+<body style="background:#123;color:#fff;font:17px monospace;white-space:pre-wrap;overflow-wrap:anywhere"><pre id=out></pre><script>
 const pieces = 'video/mp4; codecs="avc1.64000c, mp4a.40.2"';
 const say = text => out.textContent += text + '\\n';
 const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -155,6 +155,7 @@ const source = async video => {
   await listen('HE-AAC', file('he.m4a'));
   await listen('HE-AAC v2', file('he2.m4a'));
   await listen('HE-AAC alone', file('he.aac'));
+  await listen('HE-AAC not named', file('he-hidden.m4a'));
   say('DONE');
 })();
 </script>"""
@@ -1148,7 +1149,7 @@ def look_at_codecs():
                       '--no-default-browser-check', '--lang=ru', '--start-maximized',
                       '--autoplay-policy=no-user-gesture-required',
                       f'http://127.0.0.1:{server.server_port}/codecs'])
-    shot('90-codecs', 70)
+    shot('90-codecs', 78)
 
 
 def look_at_store():
