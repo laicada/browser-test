@@ -28,6 +28,8 @@ CHROME, FOLDER = Path(sys.argv[1]), Path(sys.argv[2])
 INSTALLER = CHROME.parent.parent / 'mini_installer.exe'
 # Middle of the ring in the window, see zentrix_style.h.
 RING = (26, 22)
+# What the middle of its menu shows begins there, from the ring.
+SUMMARY = (30, 66)
 SLOW_SECONDS = 6
 
 PAGE = '''<!doctype html><html lang="ru"><meta charset="utf-8"><title>{title}</title>
@@ -102,6 +104,15 @@ onclick = () => {
 </script>'''
 
 
+# Blocks to remove, and a link to look at.
+PARTS = '''<!doctype html><html lang="ru"><meta charset="utf-8"><title>Parts</title>
+<style>body{font:20px Segoe UI,sans-serif;margin:0;background:#f4f1ea;color:#222}
+h1,p{margin:20px 60px}.shorts,.promo{margin:20px 60px;padding:30px;height:160px;color:#fff;background:#a33}.promo{background:#373}
+a{font-size:30px}</style><h1>Blocks</h1><p><a href="/1">A link to another page</a></p>
+<section class="shorts" id="shorts"><h2>Shorts</h2></section>
+<section class="promo" id="promo"><h2>Our app</h2></section><p>The end of the page</p></html>'''
+
+
 MEDIA = Path(__file__).parent / 'media'
 
 # Plays a picture with a tone of 1000 Hz in several formats and tells what came
@@ -166,8 +177,11 @@ const source = async video => {
 
 class Site(BaseHTTPRequestHandler):
     ticks = []
+    asked = []
 
     def do_GET(self):
+        if self.path[1:].isdigit():
+            self.asked.append(self.path)
         if self.path.startswith('/file'):
             # A file that takes about six seconds.
             self.send_response(200)
@@ -200,6 +214,9 @@ class Site(BaseHTTPRequestHandler):
             file = MEDIA / Path(self.path).name
             kind = {'.mp4': 'video/mp4', '.webm': 'video/webm', '.aac': 'audio/aac', '.m4a': 'audio/mp4'}[file.suffix]
             self.answer_in_parts(kind, file.read_bytes())
+            return
+        if self.path.startswith('/parts'):
+            self.answer('text/html; charset=utf-8', PARTS.encode())
             return
         if self.path.startswith('/codecs'):
             self.answer('text/html; charset=utf-8', CODECS.encode())
@@ -1307,7 +1324,10 @@ def look_at_shortcuts():
     time.sleep(1)
     key('up')
     key('enter')
+    pyautogui.moveTo(middle[0], height - 120)
     shot('83c-removed', 1)
+    # The offer to bring it back goes away by itself.
+    time.sleep(12)
     for count in range(3, 11):
         add(count, f'{site}/{count % 4}?{count}', f'Number {count}')
     shot('84-two-rows')
@@ -1335,6 +1355,510 @@ def look_at_shortcuts():
     key('ctrl', 'shift', 'w')
     time.sleep(4)
     print('crash reports', [d.name for d in FOLDER.parent.glob('look-*/Crashpad/reports/*.dmp')], flush=True)
+
+
+def find_blue():
+    """There is no blue in Zentrix. Looks for it in every picture of its own screens."""
+    for path in sorted(FOLDER.glob('*.png')):
+        picture = Image.open(path).convert('RGB').resize((480, 270), Image.NEAREST).convert('HSV')
+        spots = [(i % 480 * 4, i // 480 * 4) for i, (h, s, v) in enumerate(picture.getdata())
+                 if 135 < h < 190 and s > 90 and v > 60]
+        if spots:
+            print(f'BLUE in {path.name}: {len(spots)} points, the first at {spots[:3]}', flush=True)
+
+
+def look_at_new():
+    """The three dots of a shortcut, bringing back, "more"; removed blocks; a quick look."""
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    site = f'127.0.0.1:{server.server_port}'
+    key = pyautogui.hotkey
+    profile = FOLDER.parent / 'look-new'
+    width, height = pyautogui.size()
+    middle = (width // 2, 44 + round((height - 48 - 44) * .4))
+
+    def start(*pages):
+        subprocess.Popen([str(CHROME), f'--user-data-dir={profile}', '--no-first-run',
+                          '--no-default-browser-check', '--lang=ru', '--start-maximized',
+                          '--force-prefers-no-reduced-motion', *pages])
+        time.sleep(9)
+
+    def leave():
+        key('ctrl', 'shift', 'w')
+        wait_for('the browser ends', lambda: not is_running('chrome.exe'), 20)
+        subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+
+    def slot(index, count):
+        in_row = min(count, 6)
+        return (middle[0] + round((index % 6 - (in_row - 1) / 2) * 88),
+                middle[1] + 23 + 10 + 12 + 36 + index // 6 * 76)
+
+    def marks():
+        state = json.loads((profile / 'Default' / 'Bookmarks').read_text(encoding='utf-8'))
+        return [m['name'] for m in state['roots']['bookmark_bar']['children']]
+
+    # Fifteen shortcuts are there from the start.
+    (profile / 'Default').mkdir(parents=True, exist_ok=True)
+    folder = lambda name, number, children: {  # noqa: E731
+        'children': children, 'date_added': '0', 'date_modified': '0', 'id': str(number),
+        'name': name, 'type': 'folder'}
+    (profile / 'Default' / 'Bookmarks').write_text(json.dumps({'version': 1, 'roots': {
+        'bookmark_bar': folder('Bar', 1, [
+            {'date_added': '0', 'id': str(10 + i), 'name': f'N{i}', 'type': 'url', 'url': f'http://{site}/{i % 4}?{i}'}
+            for i in range(15)]),
+        'other': folder('Other', 2, []), 'synced': folder('Synced', 3, [])}}))
+
+    start('chrome://newtab')
+    pyautogui.click(*middle)
+    shot('100-more')
+    # The new tab button, which was blue under the mouse.
+    for x in range(200, 360, 20):
+        pyautogui.moveTo(x, 22)
+        time.sleep(.25)
+        ImageGrab.grab((0, 0, 500, 60)).save(FOLDER / f'100a-strip-{x}.png')
+    pyautogui.click(*middle)
+    pyautogui.moveTo(*slot(1, 12))
+    shot('101-dots', .8)
+    x, y = slot(1, 12)
+    pyautogui.moveTo(x + 84 // 2 - 13, y - 72 // 2 + 13)
+    shot('101a-over-dots', .6)
+    pyautogui.click()
+    shot('101b-menu', .8)
+    key('down')
+    key('down')
+    key('down')
+    key('down')
+    key('enter')
+    shot('101c-moved-right', .8)
+    pyautogui.click(*slot(0, 12), button='right')
+    time.sleep(.8)
+    key('up')
+    key('enter')
+    shot('102-removed', .8)
+    pyautogui.click(*slot(0, 12))
+    shot('102a-brought-back', .8)
+    pyautogui.click(*slot(10, 12))
+    shot('103-all', 1)
+    pyautogui.click(*slot(15, 17))
+    shot('103a-less', 1)
+    leave()
+    print('NEW shortcuts:', marks(), flush=True)
+
+    start(f'http://{site}/parts')
+    key('ctrl', 'l')
+    shot('104-over-a-page', 1)
+    pyautogui.click(12 + 6 * 88 + 42, 42 + 48)
+    shot('104a-all-over-a-page', 1)
+    key('esc')
+    time.sleep(1)
+    # A quick look.
+    pyautogui.keyDown('shift')
+    pyautogui.click(200, 155)
+    pyautogui.keyUp('shift')
+    shot('105-peek', 3)
+    key('ctrl', 'l')
+    shot('105a-line-over-peek', 1)
+    key('esc')
+    time.sleep(.6)
+    key('esc')
+    shot('105b-closed', 1)
+    pyautogui.keyDown('shift')
+    pyautogui.click(200, 155)
+    pyautogui.keyUp('shift')
+    time.sleep(2)
+    pyautogui.click(20, 500)
+    shot('105c-closed-by-a-press', 1)
+    pyautogui.keyDown('shift')
+    pyautogui.click(200, 155)
+    pyautogui.keyUp('shift')
+    time.sleep(2)
+    key('ctrl', 't')
+    shot('105d-other-tab', 1.5)
+    key('ctrl', 'w')
+    shot('105e-back', 1.5)
+    print('The button that makes a tab of it', flush=True)
+    panel = max(16, min(width // 12, 110))
+    panel_width = min(1240, width - 2 * panel)
+    right = (width + panel_width) // 2
+    pyautogui.click(right - 10 - 30 - 8 - 60, 44 + 16 + 22)
+    shot('105f-a-tab', 2)
+    key('ctrl', 'w')
+    time.sleep(1)
+    # Removed blocks.
+    pyautogui.click(600, 330, button='right')
+    shot('106-page-menu', 1)
+    for _ in range(3):
+        key('up')
+    key('enter')
+    shot('106a-picker-or-not', 1.5)
+    key('esc')
+    time.sleep(.5)
+    pyautogui.click(600, 330, button='right')
+    time.sleep(1)
+    for _ in range(3):
+        key('up')
+    key('enter')
+    time.sleep(1.5)
+    key('enter')
+    shot('106c-removed', 1.5)
+    key('esc')
+    time.sleep(.5)
+    key('f5')
+    shot('106d-after-reload', 2)
+    key('ctrl', 't')
+    time.sleep(1)
+    pyautogui.write('chrome://zentrix', interval=.02)
+    key('enter')
+    time.sleep(2)
+    shot('107-settings', 1)
+    key('tab')
+    pyautogui.write('cookie', interval=.05)
+    shot('107a-search', .8)
+    for number, name in enumerate(('ring', 'ads', 'tabs', 'data', 'updates', 'keys')):
+        key('ctrl', 't')
+        time.sleep(.8)
+        pyautogui.write(f'chrome://zentrix/#{name}', interval=.02)
+        key('enter')
+        shot(f'107b-{number}-{name}', 1.5)
+        key('ctrl', 'w')
+        time.sleep(.5)
+    # The three dots, and that what has gone from them still has its keys.
+    key('alt', 'f')
+    shot('108-menu', 1)
+    key('up')
+    key('up')
+    key('right')
+    shot('108a-more', 1)
+    key('esc')
+    key('esc')
+    key('esc')
+    time.sleep(.5)
+    key('ctrl', 'h')
+    shot('108b-history', 2)
+    key('ctrl', 'j')
+    shot('108c-downloads', 2)
+    # The list under the line and the shortcuts are never there together.
+    key('ctrl', 't')
+    shot('109-empty-line', 1.5)
+    for number, letter in enumerate('127'):
+        pyautogui.write(letter)
+        shot(f'109a-typed-{number + 1}', .7)
+    for number in range(3):
+        key('backspace')
+        shot(f'109b-erased-{number + 1}', .7)
+    key('down')
+    shot('109c-down', .8)
+    key('esc')
+    time.sleep(.5)
+    pyautogui.write(f'{site}/parts', interval=.02)
+    key('enter')
+    time.sleep(2)
+    key('ctrl', 'l')
+    shot('110-line-over-a-page', 1)
+    pyautogui.write('127', interval=.05)
+    shot('110a-typed', .8)
+    for _ in range(3):
+        key('backspace')
+    shot('110b-erased', .8)
+    key('down')
+    shot('110c-down', .8)
+    key('esc')
+    key('esc')
+    time.sleep(1)
+    # The numbers in the menu of the ring.
+    pyautogui.click(*RING, button='right')
+    shot('111-summary', 2)
+    key('esc')
+    time.sleep(.8)
+    key('ctrl', 't')
+    time.sleep(1.5)
+    pyautogui.click(*middle, button='right')
+    shot('111a-summary-new-tab', 2)
+    key('esc')
+    leave()
+    for scale in ('1.25', '1.5'):
+        start('chrome://zentrix/#tabs', f'--force-device-scale-factor={scale}')
+        shot(f'112-settings-{scale}', 1)
+        key('alt', 'f')
+        shot(f'112a-menu-{scale}', 1)
+        key('esc')
+        leave()
+    state = json.loads((profile / 'Default' / 'Preferences').read_text(encoding='utf-8'))
+    print('NEW removed:', state.get('zentrix', {}).get('hidden_parts'), 'exit',
+          state.get('profile', {}).get('exit_type'),
+          'crashes', [p.name for p in profile.glob('Crashpad/reports/*.dmp')], flush=True)
+    find_blue()
+
+
+def look_at_batch():
+    """Build 15: words with "!", engines, the middle of the menu, the strip's menu, rooms at start, private."""
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    site = f'127.0.0.1:{server.server_port}'
+    key = pyautogui.hotkey
+    width, height = pyautogui.size()
+    middle = (width // 2, 44 + round((height - 48 - 44) * .4))
+    # The empty place at the right of what the middle of the menu shows.
+    empty = (RING[0] + SUMMARY[0] + 226, RING[1] + SUMMARY[1] + 104)
+
+    def start(profile, *pages):
+        subprocess.Popen([str(CHROME), f'--user-data-dir={profile}', '--no-first-run',
+                          '--no-default-browser-check', '--lang=ru', '--start-maximized',
+                          '--force-prefers-no-reduced-motion', *pages])
+        time.sleep(8)
+
+    def leave(profile, name):
+        key('ctrl', 'shift', 'w')
+        wait_for(f'{name}: the browser ends', lambda: not is_running('chrome.exe'), 20)
+        subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+        reports = [p.name for p in profile.glob('Crashpad/reports/*.dmp')]
+        print(f'BATCH {name}: {"BAD crashes " + str(reports) if reports else "no crashes"}', flush=True)
+
+    def opened(name, shown=True):
+        """Pages of the test site that were asked for since the last call."""
+        print(f'BATCH {name}: asked for', sorted(set(Site.asked)), flush=True)
+        Site.asked.clear()
+        if shown:
+            shot(name, .2)
+
+    def closeup(name, box, times=5):
+        picture = ImageGrab.grab(box)
+        picture.resize((picture.width * times, picture.height * times), 0).save(FOLDER / f'{name}.png')
+
+    profile = FOLDER.parent / 'look-batch'
+    start(profile, f'http://{site}/0')
+    key('ctrl', 't')
+    time.sleep(1)
+    pyautogui.moveTo(width // 2, height - 120)
+    shot('120-hint', 1)
+    pyautogui.write('!')
+    shot('120a-words', 1)
+    pyautogui.write('yt cats', interval=.05)
+    shot('120b-word-for-youtube', 1)
+    key('enter')
+    time.sleep(3)
+    key('ctrl', 'l')
+    shot('120c-went-to-youtube', 1)
+    key('esc')
+    key('esc')
+    key('ctrl', 't')
+    time.sleep(1)
+    pyautogui.click(*middle)
+    time.sleep(.8)
+    pyautogui.click(middle[0] - 300 + 26, middle[1])
+    shot('121-engines', 1)
+    key('down')
+    key('down')
+    key('enter')
+    shot('121a-other-engine', 1)
+    pyautogui.write('zentrix', interval=.05)
+    shot('121b-typed', 1)
+    key('esc')
+    key('esc')
+    # Hints and the menu of the strip.
+    pyautogui.moveTo(130, 20, .3)
+    shot('122-tooltip', 1.5)
+    ImageGrab.grab((0, 0, 500, 120)).resize((2000, 480), 0).save(FOLDER / '122a-tooltip-close.png')
+    pyautogui.click(width // 2 + 200, 20, button='right')
+    shot('123-strip-menu', 1)
+    key('esc')
+    key('alt', 'space')
+    shot('123a-from-the-keyboard', 1)
+    key('esc')
+    key('esc')
+    pyautogui.click(width // 2 + 200, 20, button='right')
+    time.sleep(.8)
+    for _ in range(4):
+        key('down')
+    key('enter')
+    shot('123b-restored', 1.5)
+    key('win', 'up')
+    time.sleep(1)
+    # The middle of the menu of the ring.
+    key('ctrl', 'w')
+    time.sleep(.5)
+    key('ctrl', 't')
+    time.sleep(.5)
+    pyautogui.write(f'{site}/3', interval=.02)
+    key('enter')
+    time.sleep(2)
+    key('ctrl', 'w')
+    time.sleep(.5)
+    key('ctrl', '1')
+    time.sleep(1)
+    Site.asked.clear()
+    pyautogui.click(*RING, button='right')
+    shot('124-summary', 1.5)
+    for name in ('time', 'closed', 'summary-again', 'time-again', 'closed-again'):
+        pyautogui.click(*empty)
+        shot(f'124a-{name}', .6)
+    pyautogui.click(RING[0] + SUMMARY[0] + 60, RING[1] + SUMMARY[1] + 18)
+    time.sleep(2.5)
+    opened('124b-tab-brought-back')
+    pyautogui.click(*RING, button='right')
+    shot('124c-still-closed-tabs', 1.5)
+    key('esc')
+    time.sleep(1)
+    # A private window.
+    key('ctrl', 'shift', 'n')
+    time.sleep(3)
+    shot('125-private', 1)
+    closeup('125a-private-big', (middle[0] - 80, middle[1] - 80, middle[0] + 80, middle[1] + 80))
+    pyautogui.click(*middle)
+    shot('125b-private-line', 1.5)
+    pyautogui.write(f'{site}/1', interval=.02)
+    key('enter')
+    time.sleep(2)
+    shot('125c-private-page', 1)
+    closeup('125d-private-small', (0, 0, 120, 46), 8)
+    pyautogui.click(*RING, button='right')
+    shot('125e-private-menu', 1.5)
+    key('esc')
+    time.sleep(.6)
+    key('ctrl', 'shift', 'w')
+    time.sleep(1)
+    leave(profile, 'small things')
+
+    # Edges, large, at the usual scales of screens.
+    for scale in (1, 1.25, 1.5):
+        for theme in ('dark', 'light'):
+            settings = profile / 'Default' / 'Preferences'
+            state = json.loads(settings.read_text(encoding='utf-8'))
+            state.setdefault('browser', {}).setdefault('theme', {})['color_scheme2'] = 2 if theme == 'dark' else 1
+            settings.write_text(json.dumps(state), encoding='utf-8')
+            start(profile, 'chrome://newtab', f'--force-device-scale-factor={scale}')
+            name = f'126-{scale}-{theme}'
+            shot(name, .5)
+            x, y = width // 2, round(44 * scale) + round((height - 48 - 44 * scale) * .4)
+            reach = round(70 * scale)
+            closeup(f'{name}-ring', (x - reach, y - reach, x + reach, y + reach), 6)
+            pyautogui.click(x, y)
+            time.sleep(1.2)
+            closeup(f'{name}-line', (x - round(310 * scale), y - round(34 * scale), x, y + round(110 * scale)), 4)
+            key('esc')
+            time.sleep(.6)
+            closeup(f'{name}-strip', (0, 0, 260, round(46 * scale)), 6)
+            pyautogui.click(x, y, button='right')
+            time.sleep(1.5)
+            closeup(f'{name}-menu', (x - round(260 * scale), y - round(260 * scale), x, y), 3)
+            key('esc')
+            leave(profile, name)
+
+    # A new tab is only for searching, and nothing is painted while it rests.
+    extensions = []
+    for number in range(3):
+        folder = FOLDER.parent / f'extension-{number}'
+        folder.mkdir(exist_ok=True)
+        (folder / 'manifest.json').write_text(json.dumps({
+            'manifest_version': 3, 'name': f'Helper {number}', 'version': '1',
+            'action': {'default_popup': 'popup.html'},
+            **({'commands': {'_execute_action': {'suggested_key': {'default': 'Ctrl+Shift+Y'}}}}
+               if number == 0 else {})}))
+        (folder / 'popup.html').write_text('<body style="width:200px;height:90px">Popup of a helper')
+        extensions.append(str(folder))
+    for count in (1, 3):
+        start(profile, '--load-extension=' + ','.join(extensions[:count]),
+              '--disable-features=DisableLoadExtensionCommandLineSwitch', 'chrome://newtab')
+        pyautogui.moveTo(width // 2, height - 90)
+        time.sleep(.5)
+        pyautogui.click(*middle)
+        pyautogui.moveTo(width // 2, height - 90, .2)
+        shot(f'128-{count}-line-at-rest', 1)
+        pyautogui.moveTo(middle[0] + 100, middle[1], .2)
+        shot(f'128a-{count}-under-the-mouse', .8)
+        key('alt', 'f')
+        shot(f'128b-{count}-menu-by-keys', 1)
+        key('esc')
+        key('esc')
+        key('ctrl', 'shift', 'y')
+        shot(f'128c-{count}-window-of-an-extension', 1.5)
+        key('esc')
+        key('esc')
+        pyautogui.write(f'{site}/0', interval=.02)
+        key('enter')
+        time.sleep(2)
+        key('ctrl', 'l')
+        time.sleep(1)
+        pyautogui.moveTo(RING[0] + 760, 24, .2)
+        for x in range(560, 800, 30):
+            pyautogui.moveTo(x, 24, .1)
+            time.sleep(.3)
+            ImageGrab.grab((400, 0, 900, 60)).save(FOLDER / f'128d-{count}-buttons-{x}.png')
+        key('esc')
+        leave(profile, f'{count} extensions')
+
+    def busy(name, seconds=10):
+        command = '(Get-Process chrome | Measure-Object CPU -Sum).Sum'
+        spent = [float(subprocess.run(['powershell', '-NoProfile', '-Command', command],
+                                      capture_output=True, text=True).stdout.replace(',', '.') or 0)]
+        began = time.monotonic()
+        time.sleep(seconds)
+        spent.append(float(subprocess.run(['powershell', '-NoProfile', '-Command', command],
+                                          capture_output=True, text=True).stdout.replace(',', '.') or 0))
+        print(f'BATCH processor, {name}: {(spent[1] - spent[0]) / (time.monotonic() - began) * 100:.1f}% of one core',
+              flush=True)
+        mark(name)
+
+    start(profile, 'chrome://newtab')
+    key('ctrl', 't')
+    busy('new tab, the ring breathes', 6)
+    time.sleep(12)
+    busy('new tab at rest')
+    pyautogui.write(f'{site}/0', interval=.02)
+    key('enter')
+    time.sleep(4)
+    busy('a page at rest')
+    leave(profile, 'processor')
+
+    # What the start brings, by the choice and by the number of rooms.
+    for choice, value in (('new', 5), ('last', 1)):
+        for rooms in (1, 2):
+            name = f'127-{choice}-{rooms}'
+            profile = FOLDER.parent / f'look-start-{choice}-{rooms}'
+            (profile / 'Default').mkdir(parents=True, exist_ok=True)
+            (profile / 'Default' / 'Preferences').write_text(json.dumps(
+                {'session': {'restore_on_startup': value}}))
+            start(profile, f'http://{site}/0', f'http://{site}/1')
+            if rooms == 2:
+                pyautogui.click(*RING, button='right')
+                time.sleep(1.5)
+                pyautogui.click(RING[0] + 275, RING[1] + 274)
+                time.sleep(1.5)
+                key('down')
+                key('down')
+                key('enter')
+                time.sleep(1)
+                pyautogui.write('Games', interval=.05)
+                key('enter')
+                time.sleep(2)
+                for number in (2, 3):
+                    key('ctrl', 't')
+                    time.sleep(.8)
+                    pyautogui.write(f'{site}/{number}', interval=.02)
+                    key('enter')
+                    time.sleep(1.5)
+            shot(f'{name}-before', .5)
+            leave(profile, f'{name} before')
+            for again in ('first', 'second'):
+                Site.asked.clear()
+                start(profile)
+                opened(f'{name}-{again}-start')
+                if again == 'second':
+                    if rooms == 2:
+                        pyautogui.click(*RING, button='right')
+                        time.sleep(1.5)
+                        pyautogui.click(RING[0] + 275, RING[1] + 274)
+                        shot(f'{name}-rooms', 1.5)
+                        key('esc')
+                        time.sleep(.5)
+                        key('esc')
+                        time.sleep(.5)
+                        for room in '212':
+                            key('ctrl', 'shift', room)
+                            time.sleep(3)
+                            opened(f'{name}-room-{room}-{"once more" if room == "2" else "x"}')
+                leave(profile, f'{name} {again}')
+    find_blue()
 
 
 def look_rough():
@@ -1563,6 +2087,12 @@ try:
     elif '--shortcuts' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_shortcuts()
+    elif '--batch' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_at_batch()
+    elif '--new' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_at_new()
     elif '--from-released' in sys.argv:
         # The way everyone goes: the published browser takes this build.
         FOLDER.mkdir(parents=True, exist_ok=True)
