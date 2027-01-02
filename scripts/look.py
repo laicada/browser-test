@@ -106,7 +106,7 @@ MEDIA = Path(__file__).parent / 'media'
 # Plays a picture with a tone of 1000 Hz in several formats and tells what came
 # out. The WebM has always worked and shows that the page itself is right.
 CODECS = """<!doctype html><meta charset=utf-8><title>Codecs</title>
-<body style="background:#123;color:#fff;font:17px monospace"><pre id=out style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><script>
+<body style="background:#123;color:#fff;font:15px monospace"><pre id=out style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><script>
 const pieces = 'video/mp4; codecs="avc1.64000c, mp4a.40.2"';
 const say = text => out.textContent += text + '\\n';
 const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -156,6 +156,8 @@ const source = async video => {
   await listen('HE-AAC v2', file('he2.m4a'));
   await listen('HE-AAC alone', file('he.aac'));
   await listen('HE-AAC not named', file('he-hidden.m4a'));
+  await listen('MP4, sound 5.1', file('six.mp4'));
+  await listen('MP4, sound 96 kHz', file('fast.mp4'));
   say('DONE');
 })();
 </script>"""
@@ -1149,7 +1151,7 @@ def look_at_codecs():
                       '--no-default-browser-check', '--lang=ru', '--start-maximized',
                       '--autoplay-policy=no-user-gesture-required',
                       f'http://127.0.0.1:{server.server_port}/codecs'])
-    shot('90-codecs', 78)
+    shot('90-codecs', 92)
 
 
 def look_at_store():
@@ -1312,6 +1314,120 @@ def look_at_shortcuts():
     print('crash reports', [d.name for d in FOLDER.parent.glob('look-*/Crashpad/reports/*.dmp')], flush=True)
 
 
+def look_rough():
+    """The shortcuts in awkward moments: the window, the tab and the browser go away."""
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    site = f'127.0.0.1:{server.server_port}'
+    key = pyautogui.hotkey
+    profile = FOLDER.parent / 'look-rough'
+    width, height = pyautogui.size()
+    middle = (width // 2, 44 + round((height - 48 - 44) * .4))
+
+    def slot(index, count):
+        return (middle[0] + round((index % 6 - (min(count, 6) - 1) / 2) * 88),
+                middle[1] + 23 + 10 + 12 + 36 + index // 6 * 76)
+
+    def start():
+        subprocess.Popen([str(CHROME), f'--user-data-dir={profile}', '--no-first-run',
+                          '--no-default-browser-check', '--lang=ru', '--start-maximized',
+                          '--force-prefers-no-reduced-motion', f'http://{site}/0'])
+        time.sleep(8)
+        key('ctrl', 't')
+        time.sleep(2)
+        pyautogui.click(*middle)
+        time.sleep(1)
+
+    def add(count, name):
+        pyautogui.click(*slot(count, count + 1))
+        time.sleep(.6)
+        pyautogui.write(f'{site}/{count % 4}?{count}', interval=.02)
+        key('tab')
+        pyautogui.write(name, interval=.02)
+        key('enter')
+        time.sleep(1)
+
+    def hold(index, count):
+        pyautogui.moveTo(*slot(index, count))
+        pyautogui.mouseDown()
+        for step in range(1, 11):
+            pyautogui.moveTo(slot(index, count)[0] + step * 12, slot(index, count)[1] - 8)
+            time.sleep(.03)
+
+    def check(name):
+        """After every scene: did it end by itself, without a crash, with all bookmarks."""
+        wait_for(f'{name}: the browser ends', lambda: not is_running('chrome.exe'), 20)
+        subprocess.run(['taskkill', '/IM', 'chrome.exe', '/F'], capture_output=True)
+        state = json.loads((profile / 'Default' / 'Preferences').read_text(encoding='utf-8'))
+        marks = json.loads((profile / 'Default' / 'Bookmarks').read_text(encoding='utf-8'))
+        print(f'ROUGH {name}: exit', state.get('profile', {}).get('exit_type'),
+              'crashes', [p.name for p in profile.glob('Crashpad/reports/*.dmp')],
+              'bookmarks', [m['name'] for m in marks['roots']['bookmark_bar']['children']], flush=True)
+
+    start()
+    for count, name in enumerate('ABCD'):
+        add(count, name)
+    pyautogui.click(*slot(0, 5), button='right')
+    time.sleep(.7)
+    pyautogui.click(*slot(2, 5), button='right')
+    time.sleep(.7)
+    shot('70-second-menu', .3)
+    key('esc')
+    key('esc')
+    pyautogui.click(*middle)
+    time.sleep(1)
+    key('ctrl', 'shift', 'w')
+    check('two menus, usual end')
+
+    start()
+    shot('71-after-restart')
+    pyautogui.click(*slot(4, 5))
+    time.sleep(.6)
+    pyautogui.write('half written', interval=.02)
+    key('ctrl', 'tab')
+    time.sleep(1)
+    shot('72-other-tab-while-editing')
+    key('ctrl', 'tab')
+    time.sleep(1)
+    shot('72a-back')
+    key('ctrl', 'shift', 'w')
+    check('tab changed while editing')
+
+    start()
+    pyautogui.click(*slot(4, 5))
+    time.sleep(.6)
+    pyautogui.write('half written', interval=.02)
+    shot('73-before-closing-the-window', .3)
+    key('alt', 'f4')
+    check('window closed while editing')
+
+    start()
+    hold(0, 5)
+    key('ctrl', 'tab')
+    time.sleep(1)
+    shot('74-other-tab-while-dragging')
+    pyautogui.mouseUp()
+    time.sleep(.5)
+    key('ctrl', 'shift', 'w')
+    check('tab changed while dragging')
+
+    start()
+    hold(1, 5)
+    shot('75-before-closing-the-window', .3)
+    key('alt', 'f4')
+    time.sleep(2)
+    pyautogui.mouseUp()
+    check('window closed while dragging')
+
+    start()
+    shot('76-last')
+    hold(0, 5)
+    pyautogui.mouseUp()
+    time.sleep(1)
+    key('ctrl', 'shift', 'w')
+    check('dragged and closed')
+
+
 def look_again():
     """What the long run could not show: rooms, the way out, a film in its small window."""
     server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
@@ -1415,6 +1531,10 @@ try:
     elif '--shortcuts' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_shortcuts()
+    elif '--rough' in sys.argv:
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        look_rough()
+        look_at_codecs()
     elif '--players' in sys.argv:
         FOLDER.mkdir(parents=True, exist_ok=True)
         look_at_players()
