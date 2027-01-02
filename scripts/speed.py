@@ -42,6 +42,7 @@ requestAnimationFrame(() => requestAnimationFrame(() => fetch('/painted')));
 VIDEO = '''<!doctype html><title>Video</title><style>body{margin:0;background:#000}video{width:100%%}</style>
 <video src="/%s" loop></video>'''
 painted = []
+SECOND = 1  # Cycles in a second, counted in main().
 results = {}
 
 
@@ -234,8 +235,29 @@ def open_tab(address='about:blank'):
         return json.load(answer)
 
 
+def cycles(pid):
+    """Short bursts of work slip through the ordinary clock of processes, not through this one."""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    handle, count = wintypes.HANDLE(kernel32.OpenProcess(0x1000, False, pid)), ctypes.c_uint64()
+    kernel32.QueryProcessCycleTime(handle, ctypes.byref(count))
+    kernel32.CloseHandle(handle)
+    return count.value
+
+
+def cycles_in_second():
+    """What a core that is busy all the time counts."""
+    best = 0
+    for _ in range(5):
+        first, began = cycles(os.getpid()), time.perf_counter()
+        while time.perf_counter() - began < .3:
+            pass
+        best = max(best, (cycles(os.getpid()) - first) / (time.perf_counter() - began))
+    return best
+
+
 def work():
-    """Seconds of processor time and the number of switches, by process."""
+    """Seconds of processor time, the number of switches and cycles, by process."""
     found = {}
     for process in psutil.process_iter(['name']):
         if process.info['name'] in ('chrome.exe', 'dwm.exe'):
@@ -246,7 +268,8 @@ def work():
                 continue
             kind = 'dwm' if line == 'dwm' else next(
                 (k for k in ('gpu-process', 'renderer', 'utility', 'crashpad') if '--type=' + k in line), 'browser')
-            found[process.pid] = (kind, times.user + times.system, switches.voluntary + switches.involuntary)
+            found[process.pid] = (kind, times.user + times.system, switches.voluntary + switches.involuntary,
+                                  cycles(process.pid))
     return found
 
 
@@ -259,15 +282,17 @@ def busy(browser, what, seconds, action=None):
     if left > 0:
         time.sleep(left)
     after, took = work(), time.perf_counter() - began
-    share, switches = {}, 0
-    for pid, (kind, used, count) in after.items():
-        old = before.get(pid, (kind, 0, 0))
-        share[kind] = share.get(kind, 0) + 100 * (used - old[1]) / took
+    share, switches, clock = {}, 0, 0
+    for pid, (kind, used, count, spent) in after.items():
+        old = before.get(pid, (kind, 0, 0, 0))
+        share[kind] = share.get(kind, 0) + 100 * (spent - old[3]) / took / SECOND
+        clock += 100 * (used - old[1]) / took if kind != 'dwm' else 0
         if kind != 'dwm':
             switches += (count - old[2]) / took
     dwm = share.pop('dwm', 0)
     note(browser, what + ', % of a core', sum(share.values()))
     note(browser, what + ', wakes a second', switches)
+    print(f'    by the ordinary clock {clock:.2f}%', end='')
     print('   ', ', '.join(f'{k} {v:.2f}%' for k, v in sorted(share.items())), f'; dwm {dwm:.2f}%', flush=True)
 
 
@@ -341,7 +366,7 @@ def visit(browser, address):
     tab.ask('Page.navigate', url=address)
     tab.listen(20)
     after = work()
-    used = sum(v[1] - before.get(pid, (0, 0, 0))[1] for pid, v in after.items() if v[0] != 'dwm')
+    used = sum(v[1] - before.get(pid, (0, 0, 0, 0))[1] for pid, v in after.items() if v[0] != 'dwm')
     size = sum(m['params']['encodedDataLength'] for _, m in tab.events if m.get('method') == 'Network.loadingFinished')
     count = sum(m.get('method') == 'Network.responseReceived' for _, m in tab.events)
     times = tab.run(TIMES) or {}
@@ -425,6 +450,89 @@ def part_idle(site):
             set_motion(True)
 
 
+def press(*keys):
+    import pyautogui
+    pyautogui.FAILSAFE = False
+    pyautogui.hotkey(*keys)
+
+
+def picture(name):
+    """Goes into the log, to see what was measured."""
+    import base64
+    import io
+    import pyautogui
+    image = pyautogui.screenshot().convert('RGB')
+    image.thumbnail((800, 800))
+    data = io.BytesIO()
+    image.save(data, 'JPEG', quality=60)
+    print(f'PICTURE {name.replace(" ", "-")} {base64.b64encode(data.getvalue()).decode()}', flush=True)
+
+
+def scenes(browser, label, site, number):
+    import pyautogui
+    pyautogui.FAILSAFE = False
+
+    def fresh(*pages):
+        stop(browser)
+        start(browser, *pages)
+        time.sleep(15)
+        to_front()
+        press('win', 'up')
+        pyautogui.moveTo(900, 700)
+        time.sleep(2)
+        press('esc')
+        time.sleep(1)
+
+    def scene(name):
+        if number == 0:
+            picture(f'{browser} {name}{label}')
+        busy(browser, name + label, 25)
+
+    width, height = pyautogui.size()
+    ring = (width // 2, 44 + round((height - 48 - 44) * .4))
+    fresh()
+    scene('new tab, whole screen')
+    if browser == 'zentrix':
+        pyautogui.click(*ring, button='right')
+        pyautogui.moveTo(900, 700)
+        time.sleep(2)
+        scene('new tab, ring menu')
+        press('esc')
+        time.sleep(1)
+        pyautogui.click(*ring)
+        pyautogui.moveTo(900, 700)
+        time.sleep(2)
+        scene('new tab, line unfolded')
+        press('esc')
+        time.sleep(1)
+        fresh()
+    press('shift', 'esc')
+    time.sleep(4)
+    scene('new tab, task manager')
+    fresh(site + 'one')
+    scene('simple page, whole screen')
+    if browser == 'zentrix':
+        pyautogui.click(26, 22, button='right')
+        pyautogui.moveTo(900, 700)
+        time.sleep(2)
+        scene('simple page, ring menu')
+        press('esc')
+    press('shift', 'esc')
+    time.sleep(4)
+    scene('simple page, task manager')
+    stop(browser)
+
+
+def part_scenes(site):
+    for number in range(2):
+        for browser in BROWSERS:
+            attempt(scenes, browser, '', site, number)
+            stop(browser)
+    set_motion(False)
+    attempt(scenes, 'zentrix', ' (motion off)', site, 1)
+    stop('zentrix')
+
+
 def part_video(site):
     import imageio_ffmpeg
     make = [imageio_ffmpeg.get_ffmpeg_exe(), '-loglevel', 'error', '-y',
@@ -488,10 +596,13 @@ def attempt(action, *arguments):
 
 
 def main():
+    global SECOND
+    SECOND = cycles_in_second()
     FOLDER.mkdir(parents=True, exist_ok=True)
     server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print('Machine', psutil.virtual_memory().total >> 20, 'MB,', os.cpu_count(), 'cores', flush=True)
+    print(f'A core counts {SECOND / 1e9:.2f} billion a second', flush=True)
     warm_up()
     globals()['part_' + PART](f'http://127.0.0.1:{server.server_port}/')
     print('SUMMARY (median, lowest, highest)')
